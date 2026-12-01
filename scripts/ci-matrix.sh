@@ -35,6 +35,9 @@ affected_images() {
     # - build_files/<distro>/<variant>.sh → only this (distro,variant)
     if echo "$changed" | grep -qE "^(build_files/global\.sh|build_files/build-wrapper\.sh|build_files/build\.sh|Containerfile|images\.yaml)$"; then
       : "affected (global)"
+    elif [[ "$distro/$variant" == bluefin-dx/macintel ]] &&
+         grep -qE '^(Containerfile\.bluefin-macintel$|build_files/bluefin-macintel-layered/|scripts/(bluefin-macintel-release\.py|test-bluefin-(macintel-(release\.py|phase\.sh)|gaming-state\.sh))$)' <<< "$changed"; then
+      : "affected (Bluefin Mac Intel layered build)"
     elif echo "$changed" | grep -qE "^build_files/shared/gaming\.sh$"; then
       case "$distro" in
         bazzite-*) continue ;;
