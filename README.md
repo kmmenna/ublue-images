@@ -159,8 +159,8 @@ reference, repeat, and a Cursor-stage control which adds a small local marker
 (not a real Cursor package upgrade). It checks that the ordered base DiffIDs are
 retained and checks the marker and RPM inventory. Sources still float across
 the three independent jobs: matching RPM inventories do not prove identical
-downloaded RPM bytes. Local gzip-export manifests quantify newly referenced
-compressed blobs and total image size; these are estimates for transfer under
+downloaded RPM bytes. Local OCI exports use only Zstd level 3 and report
+upstream blob reuse, newly referenced compressed blobs, and total image size; these are estimates for transfer under
 the tested compression settings, not measured desktop traffic.
 
 The separate summary compares the reference with the published
@@ -172,7 +172,8 @@ branch's Cosign key. It reports:
   times and release date/version labels are ignored.
 - `would-publish`: at least one of those comparisons differs.
 - `unknown`: no verified/readable baseline or unsupported metadata. This
-  cannot establish equivalence.
+  includes a signed published baseline with any non-Zstd layers. The pilot does
+  not convert that baseline or update any registry tags to make it comparable.
 
 These decisions are **report-only**. The daily production build still resolves
 floating packages and follows its existing staging, signature, and promotion

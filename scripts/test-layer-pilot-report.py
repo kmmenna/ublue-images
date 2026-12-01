@@ -19,8 +19,8 @@ def fixture():
         "schemaVersion": 2, "mediaType": "application/vnd.oci.image.manifest.v1+json",
         "config": {"digest": "sha256:" + "c" * 64, "size": 400, "mediaType": "application/vnd.oci.image.config.v1+json"},
         "layers": [
-            {"digest": "sha256:" + "1" * 64, "size": 327, "mediaType": "application/vnd.oci.image.layer.v1.tar+gzip"},
-            {"digest": "sha256:" + "2" * 64, "size": 129, "mediaType": "application/vnd.oci.image.layer.v1.tar+gzip"},
+            {"digest": "sha256:" + "1" * 64, "size": 327, "mediaType": "application/vnd.oci.image.layer.v1.tar+zstd"},
+            {"digest": "sha256:" + "2" * 64, "size": 129, "mediaType": "application/vnd.oci.image.layer.v1.tar+zstd"},
         ],
     }
     return cfg, m
@@ -42,15 +42,15 @@ class Comparison(unittest.TestCase):
         self.manifest["layers"][1].update(digest="sha256:" + "3" * 64, size=111)
         result = compare(self.previous, self.new, True)
         self.assertEqual(result["decision"], "would-skip")
-        self.assertEqual(result["new_gzip_bytes"], 111)
+        self.assertEqual(result["new_zstd_bytes"], 111)
 
     def test_real_cursor_change(self):
         self.cfg["rootfs"]["diff_ids"][1] = "sha256:" + "c" * 64
         self.manifest["layers"][1].update(digest="sha256:" + "3" * 64, size=130)
         result = compare(self.previous, self.new, True)
         self.assertEqual(result["decision"], "would-publish")
-        self.assertEqual(result["new_gzip_blobs"], 1)
-        self.assertEqual(result["new_gzip_bytes"], 130)
+        self.assertEqual(result["new_zstd_blobs"], 1)
+        self.assertEqual(result["new_zstd_bytes"], 130)
 
     def test_boot_metadata_and_runtime_material(self):
         self.cfg["config"]["Labels"]["containers.bootc"] = "0"
@@ -69,6 +69,16 @@ class Comparison(unittest.TestCase):
     def test_bad_manifest_cannot_be_equal(self):
         self.manifest["layers"].pop()
         with self.assertRaises(ValueError):
+            compare(self.previous, self.new, True)
+
+    def test_mixed_compression_is_not_comparable(self):
+        self.manifest["layers"][1]["mediaType"] = "application/vnd.oci.image.layer.v1.tar+gzip"
+        with self.assertRaisesRegex(ValueError, "Zstd-only pilot"):
+            compare(self.previous, self.new, True)
+
+    def test_docker_manifest_is_not_comparable(self):
+        self.manifest["mediaType"] = "application/vnd.docker.distribution.manifest.v2+json"
+        with self.assertRaisesRegex(ValueError, "OCI manifest"):
             compare(self.previous, self.new, True)
 
     def test_order_matters(self):

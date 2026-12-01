@@ -61,7 +61,7 @@ jobs:
           build-args: |
             BASE_IMAGE=${{ needs.prepare.outputs.base }}
             CURSOR_PROBE=${{ matrix.case == 'cursor-probe' && '1' || '0' }}
-      - name: Export gzip manifests via Podman (local directory only)
+      - name: Export Zstd OCI manifests via Podman (local directory only)
         shell: bash
         run: |
           image=localhost/aurora-layer-pilot:local
@@ -69,21 +69,42 @@ jobs:
           trap 'rm -rf "$export_dir"' EXIT
           mkdir -p report
           # Direct Skopeo containers-storage access can fail to enter the user namespace.
-          podman push --compress --compression-format gzip "$image" "dir:$export_dir/image"
+          podman push --format oci --compress --compression-format zstd --compression-level 3 "$image" "dir:$export_dir/image"
           cp "$export_dir/image/manifest.json" report/manifest.json
+          jq -e '.mediaType == "application/vnd.oci.image.manifest.v1+json" and
+            (.layers | (length > 0) and all(.[]; .mediaType == "application/vnd.oci.image.layer.v1.tar+zstd"))' \
+            report/manifest.json >/dev/null
           skopeo inspect --config "dir:$export_dir/image" > report/config.json
-      - name: Verify base layer prefix
+      - name: Verify base DiffIDs and measure upstream blob reuse
         shell: bash
         env:
           BASE: ${{ needs.prepare.outputs.base }}
         run: |
-          base_config=$(mktemp)
-          trap 'rm -f "$base_config"' EXIT
+          base_tmp=$(mktemp -d)
+          trap 'rm -rf "$base_tmp"' EXIT
+          base_config="$base_tmp/config.json"
+          base_manifest="$base_tmp/manifest.json"
           skopeo inspect --retry-times 3 --config "docker://$BASE" > "$base_config"
+          skopeo inspect --retry-times 3 --raw "docker://$BASE" > "$base_manifest"
+          if jq -e 'has("manifests")' "$base_manifest" >/dev/null; then
+            platform_digest=$(jq -er '[.manifests[] | select(.platform.os == "linux" and .platform.architecture == "amd64")] |
+              if length == 1 then .[0].digest else error("expected one Linux amd64 image") end' "$base_manifest")
+            [[ "$platform_digest" =~ ^sha256:[0-9a-f]{64}$ ]]
+            skopeo inspect --retry-times 3 --raw "docker://${BASE%@*}@$platform_digest" > "$base_manifest"
+          fi
           jq -en --slurpfile base "$base_config" --slurpfile built report/config.json '
             ($base[0].rootfs.diff_ids) as $base_layers | ($built[0].rootfs.diff_ids) as $layers |
             (($layers[0:($base_layers|length)] == $base_layers) and
              (($layers|length) > ($base_layers|length) + 1))' >/dev/null
+          jq -en --slurpfile base "$base_manifest" --slurpfile built report/manifest.json '
+            ($base[0].layers | map(.digest)) as $original |
+            ($built[0].layers | map(.digest)) as $exported |
+            if ($original | length) == 0 or ($exported | length) <= ($original | length)
+            then error("unexpected base manifest layer count")
+            else {
+              upstream_base_layers: ($original | length),
+              base_blobs_reused_in_place: ([range(0; $original | length) | select($original[.] == $exported[.])] | length)
+            } end' | tee report/base-reuse.json
       - name: Compare RPM inventory and Cursor marker inputs
         shell: bash
         env:
@@ -133,7 +154,7 @@ jobs:
           git show "HEAD^1:cosign.pub" > "$RUNNER_TEMP/layer-pilot-cosign.pub"
           cosign verify --key "$RUNNER_TEMP/layer-pilot-cosign.pub" "$image@$digest" >/dev/null
           echo 'verified=true' >> "$GITHUB_OUTPUT"
-      - name: Report publication decision and gzip byte deltas
+      - name: Report publication decision and Zstd byte deltas
         shell: bash
         env:
           VERIFIED: ${{ steps.latest.outputs.verified }}

@@ -8,14 +8,8 @@ import sys
 
 DIGEST = re.compile(r"sha256:[0-9a-f]{64}\Z")
 RELEASE_LABELS = ("org.opencontainers.image.created", "org.opencontainers.image.version")
-MANIFEST_TYPES = {
-    "application/vnd.oci.image.manifest.v1+json",
-    "application/vnd.docker.distribution.manifest.v2+json",
-}
-GZIP_TYPES = {
-    "application/vnd.oci.image.layer.v1.tar+gzip",
-    "application/vnd.docker.image.rootfs.diff.tar.gzip",
-}
+OCI_MANIFEST = "application/vnd.oci.image.manifest.v1+json"
+ZSTD_LAYER = "application/vnd.oci.image.layer.v1.tar+zstd"
 
 
 def read(path):
@@ -48,13 +42,15 @@ def normalize(config):
 
 
 def descriptors(manifest):
-    if manifest.get("schemaVersion") != 2 or manifest.get("mediaType") not in MANIFEST_TYPES:
-        raise ValueError("not a supported single-platform manifest")
+    if manifest.get("schemaVersion") != 2 or manifest.get("mediaType") != OCI_MANIFEST:
+        raise ValueError("expected a single-platform OCI manifest")
     result = {}
     layers = manifest["layers"]
     for item in layers:
-        if item["mediaType"] not in GZIP_TYPES or not DIGEST.fullmatch(item["digest"]):
-            raise ValueError("not a supported gzip layer descriptor")
+        if item["mediaType"] != ZSTD_LAYER:
+            raise ValueError(f"Zstd-only pilot: found incompatible layer media type {item['mediaType']!r}")
+        if not DIGEST.fullmatch(item["digest"]):
+            raise ValueError("invalid compressed blob digest")
         digest, size = item["digest"], item["size"]
         if type(size) is not int or size <= 0 or (digest in result and result[digest] != size):
             raise ValueError("invalid descriptor length")
@@ -90,11 +86,11 @@ def compare(previous, candidate, signed):
         "ordered_diffids_equal": layers_equal,
         "normalized_config_equal": cfg_equal,
         "delivery_metadata_equal": delivery_equal,
-        "new_gzip_blobs": len(novel),
-        "new_gzip_bytes": sum(new_blobs[d] for d in novel),
+        "new_zstd_blobs": len(novel),
+        "new_zstd_bytes": sum(new_blobs[d] for d in novel),
         "largest_new_layers": largest,
-        "total_candidate_gzip_bytes": sum(new_blobs.values()),
-        "total_baseline_gzip_bytes": sum(old_blobs.values()),
+        "total_candidate_zstd_bytes": sum(new_blobs.values()),
+        "total_baseline_zstd_bytes": sum(old_blobs.values()),
     }
 
 
@@ -105,7 +101,10 @@ def load(directory):
 def main(root, verified):
     candidate = load(root / "layer-pilot-reference")
     print("### Aurora layer pilot (no publish)")
-    print("\nCompressed byte counts reflect the local gzip export, not measured desktop traffic.")
+    print("\nCompressed byte counts reflect the local Zstd level-3 export, not measured desktop traffic.")
+    for case in ("reference", "repeat", "cursor-probe"):
+        reuse = read(root / f"layer-pilot-{case}" / "base-reuse.json")
+        print(f"\nUpstream blob reuse ({case}): {reuse['base_blobs_reused_in_place']}/{reuse['upstream_base_layers']}.")
     for label in ("latest", "repeat", "cursor-probe"):
         print(f"\n#### {label}")
         try:
