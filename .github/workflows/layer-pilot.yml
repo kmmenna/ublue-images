@@ -61,26 +61,39 @@ jobs:
           build-args: |
             BASE_IMAGE=${{ needs.prepare.outputs.base }}
             CURSOR_PROBE=${{ matrix.case == 'cursor-probe' && '1' || '0' }}
-      - name: Inspect image and export measurements locally
+      - name: Export gzip manifests via Podman (local directory only)
         shell: bash
-        env:
-          BASE: ${{ needs.prepare.outputs.base }}
-          EXPECT_PROBE: ${{ matrix.case == 'cursor-probe' && '1' || '0' }}
         run: |
           image=localhost/aurora-layer-pilot:local
           export_dir=$(mktemp -d)
           trap 'rm -rf "$export_dir"' EXIT
           mkdir -p report
-          skopeo inspect --retry-times 3 --config "docker://$BASE" > "$export_dir/base.json"
-          skopeo inspect --config "containers-storage:$image" > report/config.json
-          jq -en --slurpfile base "$export_dir/base.json" --slurpfile built report/config.json '
+          # Direct Skopeo containers-storage access can fail to enter the user namespace.
+          podman push --compress --compression-format gzip "$image" "dir:$export_dir/image"
+          cp "$export_dir/image/manifest.json" report/manifest.json
+          skopeo inspect --config "dir:$export_dir/image" > report/config.json
+      - name: Verify base layer prefix
+        shell: bash
+        env:
+          BASE: ${{ needs.prepare.outputs.base }}
+        run: |
+          base_config=$(mktemp)
+          trap 'rm -f "$base_config"' EXIT
+          skopeo inspect --retry-times 3 --config "docker://$BASE" > "$base_config"
+          jq -en --slurpfile base "$base_config" --slurpfile built report/config.json '
             ($base[0].rootfs.diff_ids) as $base_layers | ($built[0].rootfs.diff_ids) as $layers |
             (($layers[0:($base_layers|length)] == $base_layers) and
              (($layers|length) > ($base_layers|length) + 1))' >/dev/null
-          podman run --pull=never --rm --network=none --read-only --entrypoint /usr/bin/rpm "$image"             -qa --qf '%{NAME} %{EPOCHNUM}:%{VERSION}-%{RELEASE}.%{ARCH}\n' | LC_ALL=C sort > report/rpm.txt
-          podman run --pull=never --rm --network=none --read-only --entrypoint /bin/bash "$image"             -ec 'if [[ "$1" == 1 ]]; then test -f /usr/share/cursor/.ublue-pilot-probe; else test ! -e /usr/share/cursor/.ublue-pilot-probe; fi' -- "$EXPECT_PROBE"
-          skopeo copy --dest-compress --dest-compress-format gzip             "containers-storage:$image" "dir:$export_dir/image"
-          cp "$export_dir/image/manifest.json" report/manifest.json
+      - name: Compare RPM inventory and Cursor marker inputs
+        shell: bash
+        env:
+          EXPECT_PROBE: ${{ matrix.case == 'cursor-probe' && '1' || '0' }}
+        run: |
+          image=localhost/aurora-layer-pilot:local
+          podman run --pull=never --rm --network=none --read-only --entrypoint /usr/bin/rpm "$image" \
+            -qa --qf '%{NAME} %{EPOCHNUM}:%{VERSION}-%{RELEASE}.%{ARCH}\n' | LC_ALL=C sort > report/rpm.txt
+          podman run --pull=never --rm --network=none --read-only --entrypoint /bin/bash "$image" \
+            -ec 'if [[ "$1" == 1 ]]; then test -f /usr/share/cursor/.ublue-pilot-probe; else test ! -e /usr/share/cursor/.ublue-pilot-probe; fi' -- "$EXPECT_PROBE"
       - name: Save measurements only (no image blobs)
         uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6
         with:
