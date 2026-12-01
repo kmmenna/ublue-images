@@ -1,0 +1,9 @@
+# Single custom layer for the frozen-input, offline Proton VPN experiment.
+ARG BASE_IMAGE
+FROM ${BASE_IMAGE}
+ARG PILOT_CASE
+ARG PILOT_EPOCH
+RUN --mount=type=tmpfs,dst=/tmp \
+    --mount=type=tmpfs,dst=/var/cache \
+    --mount=type=tmpfs,dst=/var/log \
+    bash /pilot/proton-layer-transaction.sh "$PILOT_CASE" "$PILOT_EPOCH"

@@ -1,0 +1,41 @@
+name: Aurora Proton replay (no publish)
+on:
+  pull_request:
+    branches: [main]
+    paths:
+      - 'Containerfile.proton-pilot'
+      - '.github/workflows/proton-layer-pilot.yml'
+      - 'scripts/*proton*pilot*'
+      - 'scripts/proton-layer-transaction.sh'
+
+permissions:
+  contents: read
+
+concurrency:
+  group: proton-layer-pilot-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  replay:
+    if: github.event.pull_request.head.repo.full_name == github.repository
+    runs-on: ubuntu-24.04
+    timeout-minutes: 55
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+      - uses: ublue-os/remove-unwanted-software@695eb75bc387dbcd9685a8e72d23439d8686cba6
+      - name: Test audit and compare uncached offline transactions
+        shell: bash
+        env:
+          PILOT_REPORT: ${{ runner.temp }}/proton-report
+          # Aurora Zstd rollout's source commit time; a constant for this experiment.
+          PILOT_EPOCH: '1796142909'
+        run: |
+          python3 scripts/test-proton-layer-pilot.py
+          bash scripts/run-proton-layer-pilot.sh
+      - name: Save paths, inventories, and hashes (no image blobs or RPMs)
+        if: always()
+        uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f
+        with:
+          name: aurora-proton-replay
+          path: ${{ runner.temp }}/proton-report/
+          if-no-files-found: ignore

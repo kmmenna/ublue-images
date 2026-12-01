@@ -181,6 +181,27 @@ rules. The pilot does not enable a publication gate or run the more expensive
 file-by-file diagnostics on every build. A real rollout should first validate
 frozen input rebuilds, package and boot behavior, and compressed blob reuse.
 
+### Aurora Proton VPN frozen-input experiment
+
+The separate **Aurora Proton replay (no publish)** PR workflow isolates the
+first Proton VPN layer. Its registry reference is the first signed Aurora Zstd
+release after #43, `20261201.1` (`sha256:26cb54bc5aa5274c534cf4e08485352d0b8b4fca882e579675fa80be3a3d7b0b`).
+The actual test builds use the same immutable upstream Aurora base for all
+cases, not this already-customized release as the parent.
+
+One disposable container resolves packages with the normal signed sources,
+records the exact RPM hashes and expected inventory, and is not committed.
+All five uncached builds then install the same verified RPMs offline. Two
+builds use the clock and a random DNF configuration filename; two use a
+fixed `SOURCE_DATE_EPOCH`, fixed Buildah timestamp, and a stable config path.
+A fifth also removes the installed Proton VPN metapackage, a positive control
+with a real RPM inventory change. The comparison reports custom DiffIDs and
+file-level differences, including RPM/DNF state. Because all replays are
+offline, the comparison does not measure countme in isolation. Replay uses
+local RPMs and is not a replacement for the production transaction. It does
+not write tags or images to the registry, and passing this experiment alone
+does not establish reproducibility of the full image.
+
 ## Verifying image signatures
 
 If images are signed with Cosign, you can verify them using the public key in the repo:
