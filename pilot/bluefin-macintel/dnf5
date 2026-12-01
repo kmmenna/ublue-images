@@ -17,6 +17,10 @@ inventory() {
 inventory > "$cache/before"
 for arg; do
     if [[ $arg == /*.rpm && -f $arg ]]; then
+        if [[ $PILOT_PHASE == variant && ${arg##*/} == kmod-wl-*.rpm ]]; then
+            rpm -qp --qf 'NEVRA=%{NEVRA}\nBUILDTIME=%{BUILDTIME}\nBUILDHOST=%{BUILDHOST}\nPAYLOADDIGEST=%{PAYLOADDIGEST}\n' \
+                "$arg" > /pilot-inputs/broadcom-rpm.txt
+        fi
         digest=$(sha256sum "$arg")
         printf '%s  %s\n' "${digest%% *}" "${arg##*/}" >> "$cache/witness"
         rpm -qp --qf '%{NAME}-%{EPOCHNUM}:%{VERSION}-%{RELEASE}.%{ARCH}\n' "$arg" >> "$cache/available"

@@ -169,6 +169,23 @@ installed from the generated akmods output is witnessed, not ignored.
 Different RPM bytes or missing witnesses are inconclusive. This experiment
 does not prove boot, upgrade or Broadcom Wi-Fi on an actual Intel Mac.
 
+### Bluefin pilot result: remaining Broadcom variation
+
+[Run #4](https://github.com/kmmenna/ublue-images/actions/runs/46735845334)
+built all three images and passed the final generic-state check. The repeat
+kept the same RPM inventory, normalized config and distribution metadata,
+but differed in layer 83: only `wl.ko.xz` and `rpmdb.sqlite` had different
+file contents. Its one new compressed blob was 52,164,007 bytes. The real
+removal changed the RPM inventory in the expected direction but inherited
+the same independent Broadcom difference, so both controls are inconclusive.
+
+Artifact comparison confirmed that the locally built `kmod-wl` RPM was the
+only RPM SHA-256 witness that differed. The next diagnostic records RPM
+header and payload data and hashes the installed XZ bytes, uncompressed ELF
+sections and any appended module signature separately, without changing
+the driver's build, signature, installation or equivalence criteria.
+No RPM or module contents are uploaded by these diagnostics.
+
 ## Verifying image signatures
 
 If images are signed with Cosign, you can verify them using the public key in the repo:

@@ -11,6 +11,8 @@ on:
       - 'scripts/layer_pilot_inputs.py'
       - 'scripts/test-layer-pilot-inputs.py'
       - 'scripts/test-bluefin-gaming-state.sh'
+      - 'scripts/bluefin-module-audit.py'
+      - 'scripts/test-bluefin-module-audit.py'
       - 'scripts/proton_checkpoint.py'
       - 'scripts/proton_layer_pilot.py'
       - 'pilot/bluefin-macintel/**'
@@ -44,6 +46,7 @@ jobs:
           python3 scripts/test-layer-pilot-report.py
           python3 scripts/test-layer-pilot-inputs.py
           bash scripts/test-bluefin-gaming-state.sh
+          python3 scripts/test-bluefin-module-audit.py
           bash pilot/bluefin-macintel/test-phase.sh
 
   pilot:
@@ -149,6 +152,18 @@ jobs:
             [[ ! -e $id || ( -f $id && ! -s $id ) ]] ||
               cmp -s -- "$id" <(printf "uninitialized\n")
           '
+      - name: Record Broadcom build diagnostics (hashes only)
+        shell: bash
+        run: |
+          cp "$RUNNER_TEMP/pilot-inputs/broadcom-rpm.txt" report/
+          module=$(mktemp)
+          trap 'rm -f "$module"' EXIT
+          podman run --pull=never --rm --network=none --read-only --entrypoint /bin/bash localhost/bluefin-macintel-layer-pilot:local -ec '
+            mapfile -t modules < <(find /usr/lib/modules -name wl.ko.xz -path "*/extra/wl/*")
+            [[ ${#modules[@]} -eq 1 ]]
+            cat "${modules[0]}"
+          ' > "$module"
+          python3 scripts/bluefin-module-audit.py "$module" > report/broadcom-module.json
       - name: Save measurements only (no image blobs)
         uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6
         with:
@@ -192,4 +207,20 @@ jobs:
         shell: bash
         env:
           VERIFIED: ${{ steps.latest.outputs.verified }}
-        run: python3 scripts/layer-pilot-report.py reports "$VERIFIED" | tee -a "$GITHUB_STEP_SUMMARY"
+        run: |
+          python3 scripts/layer-pilot-report.py reports "$VERIFIED" | tee -a "$GITHUB_STEP_SUMMARY"
+          python3 - <<'PY'
+          import json
+          from pathlib import Path
+          root = Path("reports")
+          ref = root / "layer-pilot-reference"
+          for case in ("reference", "repeat", "package-control"):
+              candidate = root / f"layer-pilot-{case}"
+              a, b = (json.loads((p / "broadcom-module.json").read_text()) for p in (ref, candidate))
+              print(f"BRD {case}:")
+              print((candidate / "broadcom-rpm.txt").read_text().strip())
+              print("Module SHA-256:", b["compressed_sha256"], b["elf_sha256"])
+              print("Signature diagnostic:", b["signature"])
+              print("Changed ELF sections:", sorted(k for k in a["sections"].keys() | b["sections"].keys()
+                                                   if a["sections"].get(k) != b["sections"].get(k)))
+          PY
