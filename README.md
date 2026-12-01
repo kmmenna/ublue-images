@@ -208,6 +208,15 @@ All installs are offline, so countme is not independently measured.
 The pilot does not write to the registry, and it does not establish
 reproducibility of the full image.
 
+The [checkpoint run](https://github.com/kmmenna/ublue-images/actions/runs/46700763207)
+again replayed 35 RPMs. The no-checkpoint pair differed only in DNF's WAL
+and SHM. With a clean checkpoint both repeats had the same custom DiffID,
+the same 64,875,450-byte Zstd blob, and no file differences. SQLite's integrity
+check passed and the logical DNF history fingerprint and WAL mode were
+unchanged. The actual package-removal control still produced a different
+DiffID and blob. This validates only the isolated offline Proton VPN layer,
+not the full Aurora build or the production publication decision.
+
 ## Verifying image signatures
 
 If images are signed with Cosign, you can verify them using the public key in the repo:
