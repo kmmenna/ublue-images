@@ -143,6 +143,8 @@ Edit these scripts to add packages, repos, or other changes. The CI matrix only 
 - **`build.yml`**: On push/PR to default branch, computes which (distro, variant) pairs to build from changed files and `images.yaml`, then builds and pushes to GHCR. On the default branch (non-PR), images are tagged with a date-based tag (`YYYYMMDD.N`) and signed with Cosign if `SIGNING_SECRET` is set.
 - **`build-disk.yml`**: Builds disk images (QCOW2, raw, anaconda-iso) per matrix from `scripts/ci-disk-matrix.sh`, using `disk_config/disk.toml` and `disk_config/iso.toml`.
 
+Release manifests use OCI and Zstandard (Zstd) level 3 for image layers. The workflow checks the staged manifest before signing and promotes only the verified digest. Pull requests check compression with a local export and do not publish images.
+
 Containers are published under `ghcr.io/${{ github.repository_owner }}/<package>`; the next date tag is determined from the **user’s** GHCR packages (see `scripts/get-next-tag-number.sh`).
 
 ## Verifying image signatures
