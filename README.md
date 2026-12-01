@@ -194,6 +194,29 @@ as the unprivileged akmods user, and does not change module signing or the
 comparison's exact-hash requirements. The result is not yet verified. No RPM
 or module contents are uploaded by these diagnostics.
 
+### Verified Bluefin Mac Intel pilot
+
+[Run #6](https://github.com/kmmenna/ublue-images/actions/runs/46744528726), [comparison job](https://github.com/kmmenna/ublue-images/actions/runs/46744528726/job/143016515218), tested commit `ae62f7da2f1734eba5d06e11db0f15ec6172eae2`.
+
+| Comparison | Dry-run decision | New Zstd blobs | New compressed bytes |
+|---|---|---:|---:|
+| Unchanged repeat vs pilot reference | `would-skip` | 0 | 0 |
+| Remove installed `proton-vpn-gnome-desktop` vs pilot reference | `would-publish` | 1 | 41,313,238 |
+| Pilot reference vs signed production `latest` | `would-publish` | 11 | 1,892,381,245 |
+
+Both controls matched the reference's exact RPM input witnesses, including
+the locally rebuilt Broadcom RPM. The installed Broadcom module hashes
+matched in all three builds. The repeat had identical ordered DiffIDs,
+normalized config, delivery metadata and compressed blob digests. The
+removal changed the RPM inventory and the DiffID for layer 84. All three
+exports passed the generic machine state and base DiffID checks. This
+Zstd export did not reuse upstream compressed digests (0/74); the
+separate comparison against the signed production image measures an initial
+layout migration, not repeat-build churn or measured update traffic.
+
+No image was published by the pilot. Boot, upgrade, Wi-Fi and rollback on
+physical Intel Mac hardware are still pending.
+
 ## Verifying image signatures
 
 If images are signed with Cosign, you can verify them using the public key in the repo:
