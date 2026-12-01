@@ -9,6 +9,7 @@ import sys
 from layer_pilot_inputs import inputs_equal
 from proton_layer_pilot import compare as compare_paths
 
+BUILDAH_LOCAL_PARENT = re.compile(r"FROM [0-9a-f]{12}\Z")
 DIGEST = re.compile(r"sha256:[0-9a-f]{64}\Z")
 RELEASE_LABELS = ("org.opencontainers.image.created", "org.opencontainers.image.version")
 OCI_MANIFEST = "application/vnd.oci.image.manifest.v1+json"
@@ -61,13 +62,21 @@ def descriptors(manifest):
     return result
 
 
-def compare(previous, candidate, signed):
+def compare(previous, candidate, signed, *, local_buildah=False):
     old_cfg, new_cfg = (normalize(x[0]) for x in (previous, candidate))
     old_blobs, new_blobs = (descriptors(x[1]) for x in (previous, candidate))
     for cfg, manifest in ((old_cfg, previous[1]), (new_cfg, candidate[1])):
         if len(manifest["layers"]) != len(cfg["rootfs"]["diff_ids"]):
             raise ValueError("manifest/config layer counts do not match")
     layers_equal = old_cfg.pop("rootfs") == new_cfg.pop("rootfs")
+    if local_buildah:
+        # Only normalize matching-format annotations in paired same-workflow
+        # builds. Keep actual FROM digests, commands and all other metadata.
+        for old, new in zip(old_cfg.get("history", []), new_cfg.get("history", [])):
+            if all(isinstance(i.get("comment"), str) and BUILDAH_LOCAL_PARENT.fullmatch(i["comment"])
+                   for i in (old, new)):
+                old.pop("comment")
+                new.pop("comment")
     cfg_equal = old_cfg == new_cfg
     # Transport digest/size may differ because of compression; keep other
     # distribution metadata (annotations, media types, URLs, etc.) material.
@@ -122,7 +131,7 @@ def main(root, verified):
                 print(f"\nRPM inventories match: **{a_rpm == b_rpm}**.")
                 same_inputs = inputs_equal(root / "layer-pilot-reference/inputs", root / f"layer-pilot-{label}/inputs")
                 print(f"\nResolved/local RPM input SHA-256 manifests match: **{same_inputs}**.")
-            result = compare(a, b, signed)
+            result = compare(a, b, signed, local_buildah=(label != "latest"))
             if label != "latest":
                 result["rpm_input_hashes_equal"] = same_inputs
                 result["rpm_inventory_equal"] = a_rpm == b_rpm
@@ -141,7 +150,9 @@ def main(root, verified):
                         "sample_metadata_paths": diff["metadata"][:12],
                     }
                 result["custom_layer_path_audit"] = audits
-                if label == "package-control" and same_inputs and (a_rpm == b_rpm or result["decision"] != "would-publish"):
+                if label == "package-control" and same_inputs and (
+                    a_rpm == b_rpm or result["decision"] != "would-publish" or result["ordered_diffids_equal"]
+                ):
                     raise ValueError("Expected real package control to change inventory and decision")
         except (OSError, ValueError, TypeError, KeyError, AttributeError) as err:
             result = {"decision": "unknown", "reason": str(err)}

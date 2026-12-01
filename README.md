@@ -186,6 +186,26 @@ rules. The pilot does not enable a publication gate or run the more expensive
 file-by-file diagnostics on every build. A real rollout should first validate
 frozen input rebuilds, package and boot behavior, and compressed blob reuse.
 
+#### Full-image pilot: remaining build state
+
+The [first full run](https://github.com/kmmenna/ublue-images/actions/runs/46717334748)
+recorded matching RPM input hashes and inventories in the reference and repeat.
+The repeat still reported `would-publish`: only the gaming filesystem layer
+(position 263) differed, producing one new 337,598,914-byte Zstd blob. Its
+only changed file payloads were `/etc/machine-id` and
+`/var/lib/systemd/random-seed`. The OCI config differences outside the DiffID
+list were Buildah's local intermediate `FROM <12-hex-id>` history comments.
+The RPM removal control reported `would-publish` with two changed blobs,
+one from gaming and one from the removal. Migration versus the signed,
+differently layered `latest` was separately reported as `would-publish`.
+
+The next experiment retains the generic image's original empty-or-absent
+machine ID and absent seed in the gaming layer itself. It refuses unexpected
+pre-existing state. It only disregards paired Buildah intermediate comments
+for same-workflow comparisons; actual base references, build commands,
+runtime config, distribution metadata, and exact DiffIDs remain material.
+The production comparison does not use this extra normalization.
+
 ### Aurora Proton VPN frozen-input experiment
 
 The separate **Aurora Proton replay (no publish)** PR workflow isolates the

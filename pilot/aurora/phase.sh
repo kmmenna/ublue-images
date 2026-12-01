@@ -11,7 +11,10 @@ case "$PILOT_PHASE" in
         test "$(grep -c '=\/tmp\/aurora-pilot-dnf.conf$' /tmp/pilot-global.sh)" -eq 4
         bash /tmp/pilot-global.sh "$PILOT_PHASE"
         ;;
-    gaming) bash /ctx/shared/gaming.sh ;;
+    gaming)
+        source /ctx/__pilot/gaming-state.sh
+        with_generic_gaming_state / bash /ctx/shared/gaming.sh
+        ;;
     variant) bash /ctx/aurora-dx/common.sh && bash /ctx/aurora-dx/nvidia.sh ;;
     package-control)
         # Real installed-package change, not a marker. Keep attempted install

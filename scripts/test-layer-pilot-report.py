@@ -38,6 +38,17 @@ class Comparison(unittest.TestCase):
         self.cfg["config"]["Labels"]["org.opencontainers.image.version"] = "20261202.1"
         self.assertEqual(compare(self.previous, self.new, True)["decision"], "would-skip")
 
+    def test_local_buildah_intermediate_comments_only(self):
+        self.previous[0]["history"][0]["comment"] = "FROM 123456abcdef"
+        self.cfg["history"][0]["comment"] = "FROM abcdef123456"
+        self.assertEqual(compare(self.previous, self.new, True)["decision"], "would-publish")
+        self.assertEqual(compare(self.previous, self.new, True, local_buildah=True)["decision"], "would-skip")
+        self.cfg["history"][0]["created_by"] = "RUN install a different app"
+        self.assertEqual(compare(self.previous, self.new, True, local_buildah=True)["decision"], "would-publish")
+        self.cfg["history"][0]["created_by"] = self.previous[0]["history"][0]["created_by"]
+        self.cfg["history"][0]["comment"] = "FROM ghcr.io/example/base@sha256:" + "a" * 64
+        self.assertEqual(compare(self.previous, self.new, True, local_buildah=True)["decision"], "would-publish")
+
     def test_only_recompression(self):
         self.manifest["layers"][1].update(digest="sha256:" + "3" * 64, size=111)
         result = compare(self.previous, self.new, True)

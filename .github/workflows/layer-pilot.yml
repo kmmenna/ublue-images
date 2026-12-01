@@ -11,6 +11,7 @@ on:
       - 'scripts/test-layer-pilot-report.py'
       - 'scripts/layer_pilot_inputs.py'
       - 'scripts/test-layer-pilot-inputs.py'
+      - 'scripts/test-aurora-gaming-state.sh'
       - 'scripts/proton_checkpoint.py'
       - 'scripts/proton_layer_pilot.py'
       - 'pilot/aurora/**'
@@ -44,6 +45,7 @@ jobs:
           echo "base=${base%:*}@$digest" >> "$GITHUB_OUTPUT"
           python3 scripts/test-layer-pilot-report.py
           python3 scripts/test-layer-pilot-inputs.py
+          bash scripts/test-aurora-gaming-state.sh
 
   pilot:
     name: Aurora (${{ matrix.case }})
