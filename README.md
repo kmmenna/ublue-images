@@ -147,6 +147,28 @@ Release manifests use OCI and Zstandard (Zstd) level 3 for image layers. The wor
 
 Containers are published under `ghcr.io/${{ github.repository_owner }}/<package>`; the next date tag is determined from the **user’s** GHCR packages (see `scripts/get-next-tag-number.sh`).
 
+## Bluefin Intel Mac layer pilot (no publish)
+
+This draft experiment applies the Aurora comparison to **bluefin-dx-macintel
+only**. The production Containerfile, package scripts and release workflow
+are unchanged. The workflow has read-only repository permissions and exports
+OCI Zstd level-3 blobs only to the runner filesystem.
+
+Three uncached builds use one resolved upstream digest: reference, unchanged
+repeat and a control removing the installed Proton VPN desktop metapackage.
+Exact ordered DiffIDs, compressed blobs, normalized config, registry metadata,
+installed RPMs and package input hashes are compared. The published Bluefin
+`latest` is read and verified by digest separately; it represents an initial
+layout migration, not the unchanged control.
+
+The test keeps package verification enabled. It preserves the generic image's
+empty-or-absent machine ID and absent systemd seed before committing the gaming
+layer. A local copy of the Mac-specific script stabilizes its DNF configuration
+and akmods output paths without skipping the Broadcom module build. The RPM
+installed from the generated akmods output is witnessed, not ignored.
+Different RPM bytes or missing witnesses are inconclusive. This experiment
+does not prove boot, upgrade or Broadcom Wi-Fi on an actual Intel Mac.
+
 ## Verifying image signatures
 
 If images are signed with Cosign, you can verify them using the public key in the repo:

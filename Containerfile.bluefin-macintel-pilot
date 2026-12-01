@@ -1,0 +1,66 @@
+# Bluefin Intel Mac-only dry-run experiment. The production Containerfile is unchanged.
+ARG BASE_IMAGE
+FROM scratch AS ctx
+COPY build_files /
+COPY pilot/bluefin-macintel/ /__pilot/
+COPY scripts/proton_checkpoint.py /__pilot/
+
+FROM ${BASE_IMAGE}
+ENV DISTRO=bluefin-dx VARIANT=macintel
+ARG PILOT_EPOCH
+
+# Match the production transaction order. Do not enable a remote build cache:
+# the package sources are intentionally floating.
+RUN --mount=type=bind,from=ctx,source=/,target=/ctx \
+    --mount=type=cache,dst=/var/cache \
+    --mount=type=cache,dst=/var/log \
+    --mount=type=tmpfs,dst=/tmp \
+    bash /ctx/__pilot/phase.sh proton-vpn
+RUN --mount=type=bind,from=ctx,source=/,target=/ctx \
+    --mount=type=cache,dst=/var/cache \
+    --mount=type=cache,dst=/var/log \
+    --mount=type=tmpfs,dst=/tmp \
+    bash /ctx/__pilot/phase.sh proton-mail
+RUN --mount=type=bind,from=ctx,source=/,target=/ctx \
+    --mount=type=cache,dst=/var/cache \
+    --mount=type=cache,dst=/var/log \
+    --mount=type=tmpfs,dst=/tmp \
+    bash /ctx/__pilot/phase.sh proton-pass
+RUN --mount=type=bind,from=ctx,source=/,target=/ctx \
+    --mount=type=cache,dst=/var/cache \
+    --mount=type=cache,dst=/var/log \
+    --mount=type=tmpfs,dst=/tmp \
+    bash /ctx/__pilot/phase.sh cursor
+RUN --mount=type=bind,from=ctx,source=/,target=/ctx \
+    --mount=type=cache,dst=/var/cache \
+    --mount=type=cache,dst=/var/log \
+    --mount=type=tmpfs,dst=/tmp \
+    bash /ctx/__pilot/phase.sh chatgpt
+RUN --mount=type=bind,from=ctx,source=/,target=/ctx \
+    --mount=type=cache,dst=/var/cache \
+    --mount=type=cache,dst=/var/log \
+    --mount=type=tmpfs,dst=/tmp \
+    bash /ctx/__pilot/phase.sh openlogi
+
+RUN --mount=type=bind,from=ctx,source=/,target=/ctx \
+    --mount=type=cache,dst=/var/cache \
+    --mount=type=cache,dst=/var/log \
+    --mount=type=tmpfs,dst=/tmp \
+    bash /ctx/__pilot/phase.sh gaming
+RUN --mount=type=bind,from=ctx,source=/,target=/ctx \
+    --mount=type=cache,dst=/var/cache \
+    --mount=type=cache,dst=/var/log \
+    --mount=type=tmpfs,dst=/tmp \
+    bash /ctx/__pilot/phase.sh common
+RUN --mount=type=bind,from=ctx,source=/,target=/ctx \
+    --mount=type=cache,dst=/var/cache \
+    --mount=type=cache,dst=/var/log \
+    --mount=type=tmpfs,dst=/tmp \
+    bash /ctx/__pilot/phase.sh variant
+
+ARG PACKAGE_CONTROL=0
+RUN --mount=type=bind,from=ctx,source=/,target=/ctx \
+    if [ "$PACKAGE_CONTROL" = 1 ]; then bash /ctx/__pilot/phase.sh package-control; fi && \
+    (update-desktop-database /usr/share/applications >/dev/null 2>&1 || true) && \
+    (update-mime-database /usr/share/mime >/dev/null 2>&1 || true)
+RUN bootc container lint
