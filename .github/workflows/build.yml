@@ -168,6 +168,18 @@ jobs:
           labels: ${{ steps.metadata.outputs.labels }}
           oci: false
 
+      - name: Validate Zstd OCI export (PR only)
+        if: github.event_name == 'pull_request'
+        shell: bash
+        run: |
+          export_dir=$(mktemp -d)
+          trap 'rm -rf "$export_dir"' EXIT
+          podman push --format oci --compress --compression-format zstd --compression-level 3 \
+            "${IMAGE_TAG}:${DEFAULT_TAG}" "dir:$export_dir/image"
+          jq -e '.mediaType == "application/vnd.oci.image.manifest.v1+json" and
+            (.layers | (length > 0) and all(.[]; .mediaType == "application/vnd.oci.image.layer.v1.tar+zstd"))' \
+            "$export_dir/image/manifest.json" >/dev/null
+
       - name: Install Cosign
         uses: sigstore/cosign-installer@6f9f17788090df1f26f669e9d70d6ae9567deba6 # v4.1.2
         if: github.event_name != 'pull_request' && github.ref == format('refs/heads/{0}', github.event.repository.default_branch)
@@ -191,14 +203,20 @@ jobs:
           staging_tag="staging-${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}"
           digest_file=$(mktemp)
           trap 'rm -f "$digest_file"' EXIT
-          podman push --authfile "${DOCKER_CONFIG:-$HOME/.docker}/config.json" \
+          authfile="${DOCKER_CONFIG:-$HOME/.docker}/config.json"
+          podman push --format oci --compression-format zstd --compression-level 3 --authfile "$authfile" \
             --digestfile "$digest_file" "${IMAGE_TAG}:${DEFAULT_TAG}" "docker://${image}:${staging_tag}"
           digest=$(<"$digest_file")
           if [[ ! "$digest" =~ ^sha256:[0-9a-f]{64}$ ]]; then
             echo "::error::Image push did not return a valid SHA-256 digest"
             exit 1
           fi
-          echo "image_ref=${image}@${digest}" >> "$GITHUB_OUTPUT"
+          image_ref="${image}@${digest}"
+          # Never sign or promote a manifest with a different compression format.
+          skopeo inspect --retry-times 3 --raw --authfile "$authfile" "docker://$image_ref" |
+            jq -e '.mediaType == "application/vnd.oci.image.manifest.v1+json" and
+              (.layers | (length > 0) and all(.[]; .mediaType == "application/vnd.oci.image.layer.v1.tar+zstd"))' >/dev/null
+          echo "image_ref=$image_ref" >> "$GITHUB_OUTPUT"
 
       - name: Sign staging digest
         if: github.event_name != 'pull_request' && github.ref == format('refs/heads/{0}', github.event.repository.default_branch)
