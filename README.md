@@ -145,6 +145,41 @@ Edit these scripts to add packages, repos, or other changes. The CI matrix only 
 
 Containers are published under `ghcr.io/${{ github.repository_owner }}/<package>`; the next date tag is determined from the **user’s** GHCR packages (see `scripts/get-next-tag-number.sh`).
 
+### Aurora layer pilot (read-only)
+
+The **Aurora layer pilot (no publish)** PR workflow preserves the existing package
+installation order, but builds an alternate Containerfile with explicit Proton
+VPN, Proton Mail, Proton Pass, Cursor, ChatGPT, OpenLogi, shared gaming, Aurora
+variant, and final integration steps. The production Containerfile and release
+workflow are unchanged by this pilot. There is no registry write, signing key,
+or tag promotion. Actions artifacts contain only measurements, not image blobs.
+
+The workflow resolves one immutable upstream base for three uncached builds:
+reference, repeat, and a Cursor-stage control which adds a small local marker
+(not a real Cursor package upgrade). It checks that the ordered base DiffIDs are
+retained and checks the marker and RPM inventory. Sources still float across
+the three independent jobs: matching RPM inventories do not prove identical
+downloaded RPM bytes. Local gzip-export manifests quantify newly referenced
+compressed blobs and total image size; these are estimates for transfer under
+the tested compression settings, not measured desktop traffic.
+
+The separate summary compares the reference with the published
+`aurora-dx-nvidia:latest` resolved to a digest and verified with the base
+branch's Cosign key. It reports:
+
+- `would-skip`: ordered uncompressed layer hashes, normalized config, and
+  distribution metadata agree with the verified baseline. Only build creation
+  times and release date/version labels are ignored.
+- `would-publish`: at least one of those comparisons differs.
+- `unknown`: no verified/readable baseline or unsupported metadata. This
+  cannot establish equivalence.
+
+These decisions are **report-only**. The daily production build still resolves
+floating packages and follows its existing staging, signature, and promotion
+rules. The pilot does not enable a publication gate or run the more expensive
+file-by-file diagnostics on every build. A real rollout should first validate
+frozen input rebuilds, package and boot behavior, and compressed blob reuse.
+
 ## Verifying image signatures
 
 If images are signed with Cosign, you can verify them using the public key in the repo:

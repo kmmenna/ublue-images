@@ -1,0 +1,58 @@
+# Aurora-only dry-run experiment. The production Containerfile is unchanged.
+ARG BASE_IMAGE
+FROM scratch AS ctx
+COPY build_files /
+
+FROM ${BASE_IMAGE}
+ENV DISTRO=aurora-dx VARIANT=nvidia
+
+# Match the production transaction order. Do not enable a remote build cache:
+# the package sources are intentionally floating.
+RUN --mount=type=bind,from=ctx,source=/,target=/ctx \
+    --mount=type=cache,dst=/var/cache \
+    --mount=type=cache,dst=/var/log \
+    --mount=type=tmpfs,dst=/tmp \
+    /ctx/global.sh proton-vpn
+RUN --mount=type=bind,from=ctx,source=/,target=/ctx \
+    --mount=type=cache,dst=/var/cache \
+    --mount=type=cache,dst=/var/log \
+    --mount=type=tmpfs,dst=/tmp \
+    /ctx/global.sh proton-mail
+RUN --mount=type=bind,from=ctx,source=/,target=/ctx \
+    --mount=type=cache,dst=/var/cache \
+    --mount=type=cache,dst=/var/log \
+    --mount=type=tmpfs,dst=/tmp \
+    /ctx/global.sh proton-pass
+# A small, confined positive control in the Cursor layer, not a package upgrade.
+ARG CURSOR_PROBE=0
+RUN --mount=type=bind,from=ctx,source=/,target=/ctx \
+    --mount=type=cache,dst=/var/cache \
+    --mount=type=cache,dst=/var/log \
+    --mount=type=tmpfs,dst=/tmp \
+    /ctx/global.sh cursor && \
+    if [ "$CURSOR_PROBE" = 1 ]; then printf '%s\n' 'Cursor change control' > /usr/share/cursor/.ublue-pilot-probe; fi
+RUN --mount=type=bind,from=ctx,source=/,target=/ctx \
+    --mount=type=cache,dst=/var/cache \
+    --mount=type=cache,dst=/var/log \
+    --mount=type=tmpfs,dst=/tmp \
+    /ctx/global.sh chatgpt
+RUN --mount=type=bind,from=ctx,source=/,target=/ctx \
+    --mount=type=cache,dst=/var/cache \
+    --mount=type=cache,dst=/var/log \
+    --mount=type=tmpfs,dst=/tmp \
+    /ctx/global.sh openlogi
+
+RUN --mount=type=bind,from=ctx,source=/,target=/ctx \
+    --mount=type=cache,dst=/var/cache \
+    --mount=type=cache,dst=/var/log \
+    --mount=type=tmpfs,dst=/tmp \
+    /ctx/shared/gaming.sh
+RUN --mount=type=bind,from=ctx,source=/,target=/ctx \
+    --mount=type=cache,dst=/var/cache \
+    --mount=type=cache,dst=/var/log \
+    --mount=type=tmpfs,dst=/tmp \
+    bash -e /ctx/aurora-dx/common.sh && bash -e /ctx/aurora-dx/nvidia.sh
+
+RUN (update-desktop-database /usr/share/applications >/dev/null 2>&1 || true) && \
+    (update-mime-database /usr/share/mime >/dev/null 2>&1 || true)
+RUN bootc container lint

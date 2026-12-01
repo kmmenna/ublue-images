@@ -1,0 +1,128 @@
+#!/usr/bin/env python3
+"""Read-only image comparison for the Aurora layer pilot."""
+import copy
+import json
+from pathlib import Path
+import re
+import sys
+
+DIGEST = re.compile(r"sha256:[0-9a-f]{64}\Z")
+RELEASE_LABELS = ("org.opencontainers.image.created", "org.opencontainers.image.version")
+MANIFEST_TYPES = {
+    "application/vnd.oci.image.manifest.v1+json",
+    "application/vnd.docker.distribution.manifest.v2+json",
+}
+GZIP_TYPES = {
+    "application/vnd.oci.image.layer.v1.tar+gzip",
+    "application/vnd.docker.image.rootfs.diff.tar.gzip",
+}
+
+
+def read(path):
+    def unique(pairs):
+        result = {}
+        for key, value in pairs:
+            if key in result:
+                raise ValueError(f"duplicate field: {key}")
+            result[key] = value
+        return result
+    return json.loads(path.read_text(), object_pairs_hook=unique)
+
+
+def normalize(config):
+    cfg = copy.deepcopy(config)
+    if cfg["os"] != "linux" or cfg["architecture"] != "amd64":
+        raise ValueError("unsupported platform")
+    diffids = cfg["rootfs"]["diff_ids"]
+    if cfg["rootfs"]["type"] != "layers" or not isinstance(diffids, list) or not diffids:
+        raise ValueError("invalid rootfs")
+    if not all(DIGEST.fullmatch(d) for d in diffids):
+        raise ValueError("invalid DiffID")
+    cfg.pop("created", None)
+    for item in cfg.get("history", []):
+        item.pop("created", None)
+    labels = cfg["config"].get("Labels") or {}
+    for key in RELEASE_LABELS:
+        labels.pop(key, None)
+    return cfg
+
+
+def descriptors(manifest):
+    if manifest.get("schemaVersion") != 2 or manifest.get("mediaType") not in MANIFEST_TYPES:
+        raise ValueError("not a supported single-platform manifest")
+    result = {}
+    layers = manifest["layers"]
+    for item in layers:
+        if item["mediaType"] not in GZIP_TYPES or not DIGEST.fullmatch(item["digest"]):
+            raise ValueError("not a supported gzip layer descriptor")
+        digest, size = item["digest"], item["size"]
+        if type(size) is not int or size <= 0 or (digest in result and result[digest] != size):
+            raise ValueError("invalid descriptor length")
+        result[digest] = size
+    return result
+
+
+def compare(previous, candidate, signed):
+    old_cfg, new_cfg = (normalize(x[0]) for x in (previous, candidate))
+    old_blobs, new_blobs = (descriptors(x[1]) for x in (previous, candidate))
+    for cfg, manifest in ((old_cfg, previous[1]), (new_cfg, candidate[1])):
+        if len(manifest["layers"]) != len(cfg["rootfs"]["diff_ids"]):
+            raise ValueError("manifest/config layer counts do not match")
+    layers_equal = old_cfg.pop("rootfs") == new_cfg.pop("rootfs")
+    cfg_equal = old_cfg == new_cfg
+    # Transport digest/size may differ because of compression; keep other
+    # distribution metadata (annotations, media types, URLs, etc.) material.
+    def delivery(manifest):
+        m = copy.deepcopy(manifest)
+        m["layers"] = [{k: v for k, v in d.items() if k not in ("digest", "size")} for d in m["layers"]]
+        m["config"] = {k: v for k, v in m["config"].items() if k not in ("digest", "size")}
+        return m
+    delivery_equal = delivery(previous[1]) == delivery(candidate[1])
+    novel = new_blobs.keys() - old_blobs.keys()
+    largest = sorted(
+        ({"position": i + 1, "digest": layer["digest"], "bytes": layer["size"]}
+         for i, layer in enumerate(candidate[1]["layers"]) if layer["digest"] in novel),
+        key=lambda x: x["bytes"], reverse=True,
+    )[:10]
+    result = "would-skip" if layers_equal and cfg_equal and delivery_equal else "would-publish"
+    return {
+        "decision": result if signed else "unknown (baseline not verified)",
+        "ordered_diffids_equal": layers_equal,
+        "normalized_config_equal": cfg_equal,
+        "delivery_metadata_equal": delivery_equal,
+        "new_gzip_blobs": len(novel),
+        "new_gzip_bytes": sum(new_blobs[d] for d in novel),
+        "largest_new_layers": largest,
+        "total_candidate_gzip_bytes": sum(new_blobs.values()),
+        "total_baseline_gzip_bytes": sum(old_blobs.values()),
+    }
+
+
+def load(directory):
+    return read(directory / "config.json"), read(directory / "manifest.json")
+
+
+def main(root, verified):
+    candidate = load(root / "layer-pilot-reference")
+    print("### Aurora layer pilot (no publish)")
+    print("\nCompressed byte counts reflect the local gzip export, not measured desktop traffic.")
+    for label in ("latest", "repeat", "cursor-probe"):
+        print(f"\n#### {label}")
+        try:
+            if label == "latest":
+                a, b = load(root / "latest"), candidate
+                signed = verified
+            else:
+                a, b = candidate, load(root / f"layer-pilot-{label}")
+                signed = True  # trusted same-run control, not a production signature
+                a_rpm = (root / "layer-pilot-reference/rpm.txt").read_text()
+                b_rpm = (root / f"layer-pilot-{label}/rpm.txt").read_text()
+                print(f"\nRPM inventories match: **{a_rpm == b_rpm}** (not a guarantee of frozen RPM bytes).")
+            result = compare(a, b, signed)
+        except (OSError, ValueError, TypeError, KeyError, AttributeError) as err:
+            result = {"decision": "unknown", "reason": str(err)}
+        print("\n```json\n" + json.dumps(result, indent=2) + "\n```")
+
+
+if __name__ == "__main__":
+    main(Path(sys.argv[1]), sys.argv[2] == "true")
