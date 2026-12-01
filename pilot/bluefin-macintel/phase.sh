@@ -3,6 +3,8 @@ set -euo pipefail
 export SOURCE_DATE_EPOCH="${PILOT_EPOCH:?}"
 export PILOT_PHASE="$1"
 export PATH="/ctx/__pilot:$PATH"
+source /ctx/__pilot/gaming-state.sh
+printf 'systemd-state before %s: %s\n' "$PILOT_PHASE" "$(systemd_state_summary /)"
 case "$PILOT_PHASE" in
     proton-vpn|proton-mail|proton-pass|cursor|chatgpt|openlogi)
         # Change only the four DNF temp-config paths in the pilot's copy of
@@ -12,7 +14,6 @@ case "$PILOT_PHASE" in
         bash /tmp/pilot-global.sh "$PILOT_PHASE"
         ;;
     gaming)
-        source /ctx/__pilot/gaming-state.sh
         with_generic_gaming_state / bash /ctx/shared/gaming.sh
         ;;
     common) bash /ctx/bluefin-dx/common.sh ;;
