@@ -7,7 +7,7 @@ case "$PILOT_PHASE" in
     proton-vpn|proton-mail|proton-pass|cursor|chatgpt|openlogi)
         # Change only the four DNF temp-config paths in the pilot's copy of
         # global.sh. /tmp is private to the RUN and the transaction is serial.
-        sed -E 's@^(DNF_NOSCRIPTS_CONF[A-Z_]*=).*mktemp.*$@\1/tmp/bluefin-pilot-dnf.conf@' /ctx/global.sh > /tmp/pilot-global.sh
+        sed -E 's@^(DNF_NOSCRIPTS_CONF[A-Z_]*=).*mktemp.*$@\1/tmp/bluefin-pilot-dnf.conf@' /ctx/__pilot/global-by-phase.sh > /tmp/pilot-global.sh
         test "$(grep -c '=\/tmp\/bluefin-pilot-dnf.conf$' /tmp/pilot-global.sh)" -eq 4
         bash /tmp/pilot-global.sh "$PILOT_PHASE"
         ;;

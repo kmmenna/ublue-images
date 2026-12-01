@@ -161,7 +161,7 @@ installed RPMs and package input hashes are compared. The published Bluefin
 `latest` is read and verified by digest separately; it represents an initial
 layout migration, not the unchanged control.
 
-The test keeps package verification enabled. It preserves the generic image's
+The test keeps package verification enabled. An experiment-only copy dispatches one global app at a time; a CI check compares its commands with the unmodified production script. It preserves the generic image's
 empty-or-absent machine ID and absent systemd seed before committing the gaming
 layer. A local copy of the Mac-specific script stabilizes its DNF configuration
 and akmods output paths without skipping the Broadcom module build. The RPM
