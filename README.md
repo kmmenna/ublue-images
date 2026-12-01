@@ -206,6 +206,34 @@ for same-workflow comparisons; actual base references, build commands,
 runtime config, distribution metadata, and exact DiffIDs remain material.
 The production comparison does not use this extra normalization.
 
+#### Full-image pilot: verified result
+
+[Run #7](https://github.com/kmmenna/ublue-images/actions/runs/46721002876)
+completed after retrying the reference job, which had rejected a Proton
+Mail RPM on payload SHA-256 verification. No verification was relaxed.
+The final comparison used artifacts with matching RPM input SHA-256
+witnesses for all three builds.
+
+| Comparison | Decision | New Zstd blobs | New compressed bytes |
+| --- | --- | ---: | ---: |
+| Unchanged repeat vs. local reference | `would-skip` | 0 | 0 |
+| Remove Proton VPN desktop metapackage vs. local reference | `would-publish` | 1 | 47,688,153 |
+| Initial layout migration vs. Cosign-verified `latest` | `would-publish` | 11 | 2,173,725,545 |
+
+The unchanged builds matched on ordered DiffIDs, compressed layer digests,
+normalized OCI config, distribution metadata and installed RPM inventory.
+The positive control changed the RPM inventory and the final integration
+layer (position 265); the gaming layer no longer changed. All three builds
+retained the upstream DiffIDs and reused 255 of 256 upstream compressed
+blobs. These are registry blob deltas, not measured client downloads.
+
+This proves the controls for one full Aurora experiment, not cross-variant
+reproducibility or production skipping against a signed image using the new
+layout. The next rollout stage should be Aurora-only, with real boot/update
+checks and report-only comparisons against a signed baseline built using the
+same layout. Other variants should run their own unchanged and changed
+controls before automatic skipping is enabled.
+
 ### Aurora Proton VPN frozen-input experiment
 
 The separate **Aurora Proton replay (no publish)** PR workflow isolates the
