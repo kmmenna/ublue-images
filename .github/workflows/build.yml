@@ -66,6 +66,10 @@ jobs:
           CHANGED_FILES: ${{ steps.changed.outputs.CHANGED_FILES }}
         run: |
           chmod +x scripts/ci-matrix.sh scripts/list-images.sh scripts/get-image-base.sh
+          # A workflow change affects every image, even when no build inputs changed.
+          if grep -Fxq '.github/workflows/build.yml' <<< "$CHANGED_FILES"; then
+            unset CHANGED_FILES
+          fi
           MATRIX=$(./scripts/ci-matrix.sh)
           echo "matrix=$MATRIX" >> $GITHUB_OUTPUT
           if [[ "$MATRIX" == "[]" ]]; then
@@ -164,25 +168,13 @@ jobs:
           labels: ${{ steps.metadata.outputs.labels }}
           oci: false
 
-      - name: Push To GHCR
-        if: github.event_name != 'pull_request' && github.ref == format('refs/heads/{0}', github.event.repository.default_branch)
-        env:
-          REGISTRY_USER: ${{ github.actor }}
-          REGISTRY_PASSWORD: ${{ secrets.GITHUB_TOKEN }}
-          IMAGE_TAGS: ${{ steps.metadata.outputs.tags }}
-        run: |
-          printf '%s' "$REGISTRY_PASSWORD" | podman login ghcr.io --username "$REGISTRY_USER" --password-stdin
-          for tag in $IMAGE_TAGS; do
-            podman push "${IMAGE_TAG}:${tag}" "${IMAGE_REGISTRY}/${IMAGE_TAG}:${tag}"
-          done
-
       - name: Install Cosign
         uses: sigstore/cosign-installer@6f9f17788090df1f26f669e9d70d6ae9567deba6 # v4.1.2
         if: github.event_name != 'pull_request' && github.ref == format('refs/heads/{0}', github.event.repository.default_branch)
         with:
           cosign-release: 'v2.6.1'
 
-      - name: Login to GHCR for Cosign
+      - name: Login to GHCR
         uses: docker/login-action@5e57cd118135c172c3672efd75eb46360885c0ef # v3.6.0
         if: github.event_name != 'pull_request' && github.ref == format('refs/heads/{0}', github.event.repository.default_branch)
         with:
@@ -190,13 +182,51 @@ jobs:
           username: ${{ github.actor }}
           password: ${{ secrets.GITHUB_TOKEN }}
 
-      - name: Sign container image
+      - name: Push staging image
+        id: staging
         if: github.event_name != 'pull_request' && github.ref == format('refs/heads/{0}', github.event.repository.default_branch)
+        shell: bash
         run: |
-          IMAGE_FULL="${{ env.IMAGE_REGISTRY }}/${{ env.IMAGE_TAG }}"
-          for tag in ${{ steps.metadata.outputs.tags }}; do
-            cosign sign -y --key env://COSIGN_PRIVATE_KEY $IMAGE_FULL:$tag
-          done
+          image="${IMAGE_REGISTRY}/${IMAGE_TAG}"
+          staging_tag="staging-${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}"
+          digest_file=$(mktemp)
+          trap 'rm -f "$digest_file"' EXIT
+          podman push --authfile "${DOCKER_CONFIG:-$HOME/.docker}/config.json" \
+            --digestfile "$digest_file" "${IMAGE_TAG}:${DEFAULT_TAG}" "docker://${image}:${staging_tag}"
+          digest=$(<"$digest_file")
+          if [[ ! "$digest" =~ ^sha256:[0-9a-f]{64}$ ]]; then
+            echo "::error::Image push did not return a valid SHA-256 digest"
+            exit 1
+          fi
+          echo "image_ref=${image}@${digest}" >> "$GITHUB_OUTPUT"
+
+      - name: Sign staging digest
+        if: github.event_name != 'pull_request' && github.ref == format('refs/heads/{0}', github.event.repository.default_branch)
+        shell: bash
+        run: cosign sign -y --key env://COSIGN_PRIVATE_KEY "$IMAGE_REF"
         env:
+          IMAGE_REF: ${{ steps.staging.outputs.image_ref }}
           COSIGN_EXPERIMENTAL: false
           COSIGN_PRIVATE_KEY: ${{ secrets.SIGNING_SECRET }}
+
+      - name: Verify staging digest
+        if: github.event_name != 'pull_request' && github.ref == format('refs/heads/{0}', github.event.repository.default_branch)
+        shell: bash
+        run: cosign verify --key cosign.pub "$IMAGE_REF"
+        env:
+          IMAGE_REF: ${{ steps.staging.outputs.image_ref }}
+
+      - name: Promote verified digest
+        if: github.event_name != 'pull_request' && github.ref == format('refs/heads/{0}', github.event.repository.default_branch)
+        shell: bash
+        env:
+          IMAGE_REF: ${{ steps.staging.outputs.image_ref }}
+          DATE_TAG: ${{ steps.nexttag.outputs.date_tag }}
+        run: |
+          image="${IMAGE_REGISTRY}/${IMAGE_TAG}"
+          authfile="${DOCKER_CONFIG:-$HOME/.docker}/config.json"
+          # Keep the signed manifest unchanged and advance latest only after the dated tag.
+          for tag in "$DATE_TAG" "$DEFAULT_TAG"; do
+            skopeo copy --all --preserve-digests --authfile "$authfile" \
+              "docker://${IMAGE_REF}" "docker://${image}:${tag}"
+          done
