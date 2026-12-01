@@ -10,7 +10,27 @@ grep -Fxq 'DNF_NOSCRIPTS_CONF=/tmp/bluefin-macintel-dnf.conf' "$root/macintel.sh
 grep -Fxq 'AKMODS_OUT=/tmp/bluefin-macintel-akmods' "$root/macintel.sh"
 grep -Fxq 'mkdir -m 0700 -- "${AKMODS_OUT}"' "$root/macintel.sh"
 grep -Fxq 'dnf5 install -y "${AKMODS_OUT}"/*.rpm' "$root/macintel.sh"
-grep -Fq 'runuser -u akmods -- akmodsbuild' "$root/macintel.sh"
+grep -Fq 'prepare-akmodsbuild.py "$(command -v akmodsbuild)"' "$root/macintel.sh"
+grep -Fq 'runuser -u akmods -- env "SOURCE_DATE_EPOCH=${SOURCE_DATE_EPOCH:?}" bash /tmp/bluefin-pilot-akmodsbuild' "$root/macintel.sh"
+cat > "$root/akmodsbuild" <<'AKMODS'
+#!/bin/bash
+if ! tmpdir="$(mktemp -d -p /tmp "${myprog}.XXXXXXXX")" ; then
+    exit 1
+fi
+/usr/bin/time --format='%x' --output="${tmpdir}/.jobexit" rpmbuild \
+    --define "_topdir ${tmpdir}/" \
+    --rebuild "${source_rpm}"
+AKMODS
+python3 pilot/bluefin-macintel/prepare-akmodsbuild.py "$root/akmodsbuild" "$root/patched"
+bash -n "$root/patched"
+grep -Fq 'mkdir -m 0700 -- /tmp/bluefin-pilot-wl-build' "$root/patched"
+grep -Fq -- '--define "_buildhost bluefin-pilot"' "$root/patched"
+grep -Fq -- '--define "use_source_date_epoch_as_buildtime 1"' "$root/patched"
+grep -Fq -- '--rebuild "${source_rpm}"' "$root/patched"
+if python3 pilot/bluefin-macintel/prepare-akmodsbuild.py /dev/null "$root/incompatible" 2>/dev/null; then
+    echo 'Unsupported akmodsbuild script unexpectedly accepted' >&2
+    exit 1
+fi
 ( set +e; prepare_macintel_script /dev/null "$root/unknown.sh"; [[ $? -ne 0 ]] )
 mapfile -t phases < <(sed -n 's/.*__pilot\/phase\.sh \([a-z-]*\)$/\1/p' Containerfile.bluefin-macintel-pilot)
 [[ ${phases[*]} == 'proton-vpn proton-mail proton-pass cursor chatgpt openlogi gaming common variant' ]]

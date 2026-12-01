@@ -180,11 +180,19 @@ removal changed the RPM inventory in the expected direction but inherited
 the same independent Broadcom difference, so both controls are inconclusive.
 
 Artifact comparison confirmed that the locally built `kmod-wl` RPM was the
-only RPM SHA-256 witness that differed. The next diagnostic records RPM
-header and payload data and hashes the installed XZ bytes, uncompressed ELF
-sections and any appended module signature separately, without changing
-the driver's build, signature, installation or equivalence criteria.
-No RPM or module contents are uploaded by these diagnostics.
+only RPM SHA-256 witness that differed. In [run #5](https://github.com/kmmenna/ublue-images/actions/runs/46738929068),
+the two completed image builds differed in the installed ELF's
+`.note.gnu.build-id` section, not in its named code sections. Neither module
+had an appended signature. The reference build stopped on a Proton Pass RPM
+integrity error and then a Proton Mail download error; no comparison decision
+was made for that run.
+
+The next trial anchors the otherwise randomized internal akmods workspace and
+sets stable RPM build host and build time. It patches a temporary copy of
+Fedora's builder only during the pilot, keeps the real module build running
+as the unprivileged akmods user, and does not change module signing or the
+comparison's exact-hash requirements. The result is not yet verified. No RPM
+or module contents are uploaded by these diagnostics.
 
 ## Verifying image signatures
 
