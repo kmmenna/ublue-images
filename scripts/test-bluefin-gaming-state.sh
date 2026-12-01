@@ -32,3 +32,21 @@ cmp -s -- "$root/etc/machine-id" <(printf 'uninitialized\n')
 printf 'private-value' > "$root/etc/machine-id"
 printf 'private-seed' > "$root/var/lib/systemd/random-seed"
 [[ $(systemd_state_summary "$root") == 'machine-id=populated random-seed=regular' ]]
+
+rm "$root/var/lib/systemd/random-seed"
+# Mask valid inherited IDs and whitespace-only placeholders in the built
+# filesystem, but do not reset unfamiliar contents or the boot sentinel.
+printf '99aabbccddeeff001122334455667788\n' > "$root/etc/machine-id"
+[[ $(machine_id_kind "$root/etc/machine-id") == hex-id ]]
+prepare_generic_base_id "$root"
+[[ $(machine_id_kind "$root/etc/machine-id") == empty ]]
+printf '\n' > "$root/etc/machine-id"
+[[ $(machine_id_kind "$root/etc/machine-id") == blank ]]
+prepare_generic_base_id "$root"
+[[ $(machine_id_kind "$root/etc/machine-id") == empty ]]
+printf 'uninitialized\n' > "$root/etc/machine-id"
+prepare_generic_base_id "$root"
+[[ $(machine_id_kind "$root/etc/machine-id") == uninitialized ]]
+printf 'private-value' > "$root/etc/machine-id"
+if prepare_generic_base_id "$root"; then exit 1; fi
+[[ $(cat "$root/etc/machine-id") == private-value ]]

@@ -139,6 +139,16 @@ jobs:
             -qa --qf '%{NAME} %{EPOCHNUM}:%{VERSION}-%{RELEASE}.%{ARCH}\n' | LC_ALL=C sort > report/rpm.txt
           podman run --pull=never --rm --network=none --read-only --entrypoint /bin/bash "$image" \
             -ec 'if [[ "$1" == 1 ]]; then ! rpm -q proton-vpn-gnome-desktop; else rpm -q proton-vpn-gnome-desktop; fi' -- "$EXPECT_REMOVED"
+      - name: Verify generic state in the completed image
+        shell: bash
+        run: |
+          podman run --pull=never --rm --network=none --read-only --entrypoint /bin/bash localhost/bluefin-macintel-layer-pilot:local -ec '
+            id=/etc/machine-id
+            seed=/var/lib/systemd/random-seed
+            [[ ! -L $id && ! -e $seed && ! -L $seed ]]
+            [[ ! -e $id || ( -f $id && ! -s $id ) ]] ||
+              cmp -s -- "$id" <(printf "uninitialized\n")
+          '
       - name: Save measurements only (no image blobs)
         uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6
         with:

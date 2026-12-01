@@ -5,6 +5,13 @@ export PILOT_PHASE="$1"
 export PATH="/ctx/__pilot:$PATH"
 source /ctx/__pilot/gaming-state.sh
 printf 'systemd-state before %s: %s\n' "$PILOT_PHASE" "$(systemd_state_summary /)"
+if [[ $PILOT_PHASE == proton-vpn ]]; then
+    if ! prepare_generic_base_id /; then
+        printf 'refusing to reset unexpected or mounted initial machine state: %s\n' "$(systemd_state_summary /)" >&2
+        exit 1
+    fi
+    printf 'systemd-state after initial normalization: %s\n' "$(systemd_state_summary /)"
+fi
 case "$PILOT_PHASE" in
     proton-vpn|proton-mail|proton-pass|cursor|chatgpt|openlogi)
         # Change only the four DNF temp-config paths in the pilot's copy of
