@@ -6,6 +6,9 @@ from pathlib import Path
 import re
 import sys
 
+from layer_pilot_inputs import inputs_equal
+from proton_layer_pilot import compare as compare_paths
+
 DIGEST = re.compile(r"sha256:[0-9a-f]{64}\Z")
 RELEASE_LABELS = ("org.opencontainers.image.created", "org.opencontainers.image.version")
 OCI_MANIFEST = "application/vnd.oci.image.manifest.v1+json"
@@ -102,10 +105,10 @@ def main(root, verified):
     candidate = load(root / "layer-pilot-reference")
     print("### Aurora layer pilot (no publish)")
     print("\nCompressed byte counts reflect the local Zstd level-3 export, not measured desktop traffic.")
-    for case in ("reference", "repeat", "cursor-probe"):
+    for case in ("reference", "repeat", "package-control"):
         reuse = read(root / f"layer-pilot-{case}" / "base-reuse.json")
         print(f"\nUpstream blob reuse ({case}): {reuse['base_blobs_reused_in_place']}/{reuse['upstream_base_layers']}.")
-    for label in ("latest", "repeat", "cursor-probe"):
+    for label in ("latest", "repeat", "package-control"):
         print(f"\n#### {label}")
         try:
             if label == "latest":
@@ -116,8 +119,30 @@ def main(root, verified):
                 signed = True  # trusted same-run control, not a production signature
                 a_rpm = (root / "layer-pilot-reference/rpm.txt").read_text()
                 b_rpm = (root / f"layer-pilot-{label}/rpm.txt").read_text()
-                print(f"\nRPM inventories match: **{a_rpm == b_rpm}** (not a guarantee of frozen RPM bytes).")
+                print(f"\nRPM inventories match: **{a_rpm == b_rpm}**.")
+                same_inputs = inputs_equal(root / "layer-pilot-reference/inputs", root / f"layer-pilot-{label}/inputs")
+                print(f"\nResolved/local RPM input SHA-256 manifests match: **{same_inputs}**.")
             result = compare(a, b, signed)
+            if label != "latest":
+                result["rpm_input_hashes_equal"] = same_inputs
+                result["rpm_inventory_equal"] = a_rpm == b_rpm
+                result["raw_zstd_digests_equal"] = [d["digest"] for d in a[1]["layers"]] == [d["digest"] for d in b[1]["layers"]]
+                if not same_inputs:
+                    result["uncontrolled_decision"] = result["decision"]
+                    result["decision"] = "inconclusive (RPM bytes differ or witnesses missing)"
+                paths_a = root / "layer-pilot-reference/paths"
+                paths_b = root / f"layer-pilot-{label}/paths"
+                audits = {}
+                for path in sorted(paths_a.glob("*.json"), key=lambda p: int(p.stem)):
+                    diff = compare_paths(read(path), read(paths_b / path.name))
+                    audits[path.stem] = {
+                        **{key: len(value) if isinstance(value, list) else value for key, value in diff.items()},
+                        "sample_payload_paths": diff["payload"][:12],
+                        "sample_metadata_paths": diff["metadata"][:12],
+                    }
+                result["custom_layer_path_audit"] = audits
+                if label == "package-control" and same_inputs and (a_rpm == b_rpm or result["decision"] != "would-publish"):
+                    raise ValueError("Expected real package control to change inventory and decision")
         except (OSError, ValueError, TypeError, KeyError, AttributeError) as err:
             result = {"decision": "unknown", "reason": str(err)}
         print("\n```json\n" + json.dumps(result, indent=2) + "\n```")

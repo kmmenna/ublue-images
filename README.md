@@ -154,14 +154,19 @@ variant, and final integration steps. The production Containerfile and release
 workflow are unchanged by this pilot. There is no registry write, signing key,
 or tag promotion. Actions artifacts contain only measurements, not image blobs.
 
-The workflow resolves one immutable upstream base for three uncached builds:
-reference, repeat, and a Cursor-stage control which adds a small local marker
-(not a real Cursor package upgrade). It checks that the ordered base DiffIDs are
-retained and checks the marker and RPM inventory. Sources still float across
-the three independent jobs: matching RPM inventories do not prove identical
-downloaded RPM bytes. Local OCI exports use only Zstd level 3 and report
-upstream blob reuse, newly referenced compressed blobs, and total image size; these are estimates for transfer under
-the tested compression settings, not measured desktop traffic.
+The integrated workflow resolves one immutable upstream base for three
+uncached builds: reference, repeat and a control which removes the installed
+Proton VPN metapackage. It fixes the OCI/transaction timestamps and DNF
+configuration path, suppresses countme during the build, and uses the checked
+SQLite close after DNF phases. It preserves transaction order, package
+sources, and repository signatures; the production files are untouched.
+
+The sources still resolve independently. Per-transaction SHA-256 witnesses
+cover the RPMs used by each build rather than relying only on version lists.
+Different or missing witnesses make the repeat experiment inconclusive.
+Local OCI exports use only Zstd level 3 and report base blob reuse, compressed
+byte deltas, and path differences per custom layer. These are build and
+transfer estimates, not measured desktop traffic.
 
 The separate summary compares the reference with the published
 `aurora-dx-nvidia:latest` resolved to a digest and verified with the base

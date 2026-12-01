@@ -1,0 +1,45 @@
+#!/usr/bin/env bash
+# Preserve the regular solver and repository signature policies. Witness input
+# bytes in the test runner, outside image layers.
+set -euo pipefail
+case " $* " in
+    *" install "*) ;;
+    *) exec /usr/bin/dnf5 "$@" ;;
+esac
+
+cache=/var/cache/aurora-pilot-dnf-transaction
+test ! -e "$cache"
+mkdir -p "$cache"
+trap 'rm -rf "$cache"' EXIT
+inventory() {
+    rpm -qa --qf '%{NAME}-%{EPOCHNUM}:%{VERSION}-%{RELEASE}.%{ARCH}\n' | LC_ALL=C sort -u
+}
+inventory > "$cache/before"
+for arg; do
+    if [[ $arg == /*.rpm && -f $arg ]]; then
+        digest=$(sha256sum "$arg")
+        printf '%s  %s\n' "${digest%% *}" "${arg##*/}" >> "$cache/witness"
+        rpm -qp --qf '%{NAME}-%{EPOCHNUM}:%{VERSION}-%{RELEASE}.%{ARCH}\n' "$arg" >> "$cache/available"
+    fi
+done
+/usr/bin/dnf5 --setopt=keepcache=1 --setopt="cachedir=$cache" --setopt='*.countme=0' "$@"
+while IFS= read -r -d '' rpmfile; do
+    digest=$(sha256sum "$rpmfile")
+    printf '%s  %s\n' "${digest%% *}" "${rpmfile##*/}" >> "$cache/witness"
+    rpm -qp --qf '%{NAME}-%{EPOCHNUM}:%{VERSION}-%{RELEASE}.%{ARCH}\n' "$rpmfile" >> "$cache/available"
+done < <(find "$cache" -type f -name '*.rpm' -print0)
+inventory > "$cache/after"
+touch "$cache/available" "$cache/witness"
+LC_ALL=C sort -u -o "$cache/available" "$cache/available"
+LC_ALL=C comm -13 "$cache/before" "$cache/after" | sed '/^gpg-pubkey-/d' > "$cache/new"
+LC_ALL=C comm -23 "$cache/new" "$cache/available" > "$cache/missing"
+if [[ -s "$cache/missing" ]]; then
+    cat "$cache/missing" >&2
+    echo 'Missing SHA-256 witnesses for installed RPMs' >&2
+    exit 1
+fi
+for ((n=0; ; n++)); do
+    out="/pilot-inputs/$PILOT_PHASE.$n.sha256"
+    [[ -e $out ]] || break
+done
+LC_ALL=C sort -u "$cache/witness" > "$out"

@@ -9,10 +9,18 @@ on:
       - 'build_files/**'
       - 'scripts/layer-pilot-report.py'
       - 'scripts/test-layer-pilot-report.py'
+      - 'scripts/layer_pilot_inputs.py'
+      - 'scripts/test-layer-pilot-inputs.py'
+      - 'scripts/proton_checkpoint.py'
+      - 'scripts/proton_layer_pilot.py'
+      - 'pilot/aurora/**'
       - 'images.yaml'
 
 permissions:
   contents: read
+
+env:
+  PILOT_EPOCH: '1796142909'
 
 concurrency:
   group: layer-pilot-${{ github.ref }}
@@ -35,19 +43,24 @@ jobs:
           [[ "$digest" =~ ^sha256:[0-9a-f]{64}$ ]]
           echo "base=${base%:*}@$digest" >> "$GITHUB_OUTPUT"
           python3 scripts/test-layer-pilot-report.py
+          python3 scripts/test-layer-pilot-inputs.py
 
   pilot:
     name: Aurora (${{ matrix.case }})
     needs: prepare
+    if: github.event.pull_request.head.repo.full_name == github.repository
     runs-on: ubuntu-24.04
     timeout-minutes: 45
     strategy:
       fail-fast: false
       matrix:
-        case: [reference, repeat, cursor-probe]
+        case: [reference, repeat, package-control]
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
       - uses: ublue-os/remove-unwanted-software@695eb75bc387dbcd9685a8e72d23439d8686cba6
+      - name: Prepare write-only-to-runner input witnesses
+        shell: bash
+        run: mkdir -p "$RUNNER_TEMP/pilot-inputs"
       - name: Build isolated local image
         uses: redhat-actions/buildah-build@719e3c40d8af9790c23eca13f7daa339f2867034
         with:
@@ -57,17 +70,21 @@ jobs:
           layers: true
           squash: false
           labels: containers.bootc=1
-          extra-args: --no-cache
+          extra-args: --no-cache --timestamp ${{ env.PILOT_EPOCH }} --volume ${{ runner.temp }}/pilot-inputs:/pilot-inputs:rw
           build-args: |
             BASE_IMAGE=${{ needs.prepare.outputs.base }}
-            CURSOR_PROBE=${{ matrix.case == 'cursor-probe' && '1' || '0' }}
+            PILOT_EPOCH=${{ env.PILOT_EPOCH }}
+            PACKAGE_CONTROL=${{ matrix.case == 'package-control' && '1' || '0' }}
       - name: Export Zstd OCI manifests via Podman (local directory only)
         shell: bash
+        env:
+          BASE: ${{ needs.prepare.outputs.base }}
         run: |
           image=localhost/aurora-layer-pilot:local
           export_dir=$(mktemp -d)
           trap 'rm -rf "$export_dir"' EXIT
-          mkdir -p report
+          mkdir -p report/inputs report/paths
+          cp "$RUNNER_TEMP/pilot-inputs/"*.sha256 report/inputs/
           # Direct Skopeo containers-storage access can fail to enter the user namespace.
           podman push --format oci --compress --compression-format zstd --compression-level 3 "$image" "dir:$export_dir/image"
           cp "$export_dir/image/manifest.json" report/manifest.json
@@ -75,6 +92,12 @@ jobs:
             (.layers | (length > 0) and all(.[]; .mediaType == "application/vnd.oci.image.layer.v1.tar+zstd"))' \
             report/manifest.json >/dev/null
           skopeo inspect --config "dir:$export_dir/image" > report/config.json
+          base_count=$(skopeo inspect --retry-times 3 --config "docker://$BASE" | jq -er '.rootfs.diff_ids | length')
+          while read -r position digest; do
+            [[ "$digest" =~ ^sha256:[0-9a-f]{64}$ ]]
+            zstd -dc "$export_dir/image/${digest#sha256:}" |
+              python3 scripts/proton_layer_pilot.py inventory > "report/paths/$position.json"
+          done < <(jq -r --argjson base "$base_count" '.layers | to_entries[] | select(.key >= $base) | "\(.key + 1) \(.value.digest)"' report/manifest.json)
       - name: Verify base DiffIDs and measure upstream blob reuse
         shell: bash
         env:
@@ -105,16 +128,16 @@ jobs:
               upstream_base_layers: ($original | length),
               base_blobs_reused_in_place: ([range(0; $original | length) | select($original[.] == $exported[.])] | length)
             } end' | tee report/base-reuse.json
-      - name: Compare RPM inventory and Cursor marker inputs
+      - name: Record RPM inventory and verify the real package control
         shell: bash
         env:
-          EXPECT_PROBE: ${{ matrix.case == 'cursor-probe' && '1' || '0' }}
+          EXPECT_REMOVED: ${{ matrix.case == 'package-control' && '1' || '0' }}
         run: |
           image=localhost/aurora-layer-pilot:local
           podman run --pull=never --rm --network=none --read-only --entrypoint /usr/bin/rpm "$image" \
             -qa --qf '%{NAME} %{EPOCHNUM}:%{VERSION}-%{RELEASE}.%{ARCH}\n' | LC_ALL=C sort > report/rpm.txt
           podman run --pull=never --rm --network=none --read-only --entrypoint /bin/bash "$image" \
-            -ec 'if [[ "$1" == 1 ]]; then test -f /usr/share/cursor/.ublue-pilot-probe; else test ! -e /usr/share/cursor/.ublue-pilot-probe; fi' -- "$EXPECT_PROBE"
+            -ec 'if [[ "$1" == 1 ]]; then ! rpm -q proton-vpn-gnome-desktop; else rpm -q proton-vpn-gnome-desktop; fi' -- "$EXPECT_REMOVED"
       - name: Save measurements only (no image blobs)
         uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6
         with:
