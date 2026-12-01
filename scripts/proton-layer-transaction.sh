@@ -38,7 +38,7 @@ fi
 
 case "$1" in
     clock) unset SOURCE_DATE_EPOCH; conf=$(mktemp) ;;
-    fixed|package-control) export SOURCE_DATE_EPOCH="$2"; conf=/tmp/proton-pilot-dnf.conf ;;
+    fixed|checkpoint|checkpoint-control|package-control) export SOURCE_DATE_EPOCH="$2"; conf=/tmp/proton-pilot-dnf.conf ;;
     *) echo "Unexpected Proton experiment mode: $1" >&2; exit 2 ;;
 esac
 
@@ -56,7 +56,11 @@ mapfile -t units < <(rpm -ql proton-vpn-daemon | grep '\.service$')
 (("${#units[@]}" > 0))
 for unit in "${units[@]}"; do systemctl enable "${unit##*/}"; done
 
-if [[ $1 == package-control ]]; then
+if [[ $1 == package-control || $1 == checkpoint-control ]]; then
     # An actual installed-package change, not a marker or modified archive.
     rpm -e --noscripts proton-vpn-gnome-desktop
+fi
+
+if [[ $1 == checkpoint || $1 == checkpoint-control ]]; then
+    python3 /pilot/proton_checkpoint.py /usr/lib/sysimage/libdnf5/transaction_history.sqlite
 fi

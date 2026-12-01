@@ -191,16 +191,22 @@ cases, not this already-customized release as the parent.
 
 One disposable container resolves packages with the normal signed sources,
 records the exact RPM hashes and expected inventory, and is not committed.
-All five uncached builds then install the same verified RPMs offline. Two
-builds use the clock and a random DNF configuration filename; two use a
-fixed `SOURCE_DATE_EPOCH`, fixed Buildah timestamp, and a stable config path.
-A fifth also removes the installed Proton VPN metapackage, a positive control
-with a real RPM inventory change. The comparison reports custom DiffIDs and
-file-level differences, including RPM/DNF state. Because all replays are
-offline, the comparison does not measure countme in isolation. Replay uses
-local RPMs and is not a replacement for the production transaction. It does
-not write tags or images to the registry, and passing this experiment alone
-does not establish reproducibility of the full image.
+The [first run](https://github.com/kmmenna/ublue-images/actions/runs/46698260106)
+replayed 35 exact RPMs. Without time/path controls it found 523 paths that
+changed only in mtime, plus four files with different content. Fixed
+`SOURCE_DATE_EPOCH`, a fixed Buildah timestamp, and a stable DNF config path
+eliminated all mtime-only, RPM database and main DNF database differences.
+The DNF history WAL and SHM still differed, so the layer hashes still differed.
+Removing the installed VPN metapackage was detected as a real RPM change.
+
+The follow-up uses the fixed settings for all five builds. Two are controls
+without a checkpoint, two let SQLite checkpoint DNF's history WAL before
+closing it, and the fifth also removes the VPN metapackage. The checkpoint
+checks database integrity and verifies that logical history is unchanged.
+It does not delete the database or manually remove the auxiliary files.
+All installs are offline, so countme is not independently measured.
+The pilot does not write to the registry, and it does not establish
+reproducibility of the full image.
 
 ## Verifying image signatures
 

@@ -7,6 +7,8 @@ on:
       - '.github/workflows/proton-layer-pilot.yml'
       - 'scripts/*proton*pilot*'
       - 'scripts/proton-layer-transaction.sh'
+      - 'scripts/proton_layer_pilot.py'
+      - 'scripts/*proton*checkpoint*'
 
 permissions:
   contents: read
@@ -31,6 +33,7 @@ jobs:
           PILOT_EPOCH: '1796142909'
         run: |
           python3 scripts/test-proton-layer-pilot.py
+          python3 scripts/test-proton-checkpoint.py
           bash scripts/run-proton-layer-pilot.sh
       - name: Save paths, inventories, and hashes (no image blobs or RPMs)
         if: always()

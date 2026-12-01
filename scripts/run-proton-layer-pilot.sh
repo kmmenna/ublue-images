@@ -18,7 +18,7 @@ podman run --pull=never --rm --user 0 --entrypoint /bin/bash \
     -v "$PWD/scripts:/pilot:ro" -v "$snapshot:/snapshot:rw" "$base" /pilot/proton-layer-transaction.sh capture
 cp "$snapshot"/{SHA256SUMS,expected-rpm.txt} "$PILOT_REPORT/"
 
-for case in clock-a clock-b fixed-a fixed-b package-control; do
+for case in fixed-a fixed-b checkpoint-a checkpoint-b checkpoint-control; do
     case_dir=$PILOT_REPORT/$case
     mkdir -p "$case_dir"
     mode=${case%-[ab]}
@@ -39,7 +39,7 @@ for case in clock-a clock-b fixed-a fixed-b package-control; do
     podman run --pull=never --rm --read-only --network=none --entrypoint /usr/bin/rpm "$image" \
         -qa --qf '%{NAME} %{EPOCHNUM}:%{VERSION}-%{RELEASE}.%{ARCH}\n' |
         LC_ALL=C sort > "$case_dir/rpm.txt"
-    if [[ $case == package-control ]]; then
+    if [[ $case == checkpoint-control ]]; then
         grep -v '^proton-vpn-gnome-desktop ' "$PILOT_REPORT/expected-rpm.txt" > "$tmp/expected-control.txt"
         diff -u "$tmp/expected-control.txt" "$case_dir/rpm.txt"
     else

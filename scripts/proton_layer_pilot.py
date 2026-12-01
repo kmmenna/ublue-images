@@ -55,7 +55,7 @@ def summarize(root):
     def read(case, file):
         return (root / case / file).read_text()
 
-    for a, b in (("clock-a", "clock-b"), ("fixed-a", "fixed-b"), ("fixed-a", "package-control")):
+    for a, b in (("fixed-a", "fixed-b"), ("checkpoint-a", "checkpoint-b"), ("checkpoint-a", "checkpoint-control")):
         diff = compare(json.loads(read(a, "paths.json")), json.loads(read(b, "paths.json")))
         (root / f"{a}--{b}.json").write_text(json.dumps(diff, indent=2) + "\n")
         same = read(a, "diffid.txt") == read(b, "diffid.txt")
@@ -64,9 +64,9 @@ def summarize(root):
         rpm_equal = read(a, "rpm.txt") == read(b, "rpm.txt")
         print(f"- **{a} vs {b}**: DiffID equal: {same}; RPM inventory equal: {rpm_equal}; "
               f"{counts}; common-path order changed: {diff['order_changed']}.")
-        if b == "package-control" and (same or rpm_equal):
+        if b == "checkpoint-control" and (same or rpm_equal):
             raise ValueError("Expected a detected package change in the positive control")
-        if b != "package-control" and not rpm_equal:
+        if b != "checkpoint-control" and not rpm_equal:
             raise ValueError(f"Unexpected package inventory change for {a} vs {b}")
 
 
