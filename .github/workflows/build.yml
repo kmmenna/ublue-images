@@ -22,6 +22,8 @@ env:
   IMAGE_NAME: "${{ github.event.repository.name }}"
   IMAGE_REGISTRY: "ghcr.io/${{ github.repository_owner }}"
   DEFAULT_TAG: "latest"
+  # Fixed filesystem/build clock for repeatability; release labels still use the actual date.
+  MAC_BUILD_EPOCH: '1796142909'
 
 concurrency:
   group: ${{ github.workflow }}-${{ github.ref }}
@@ -153,7 +155,59 @@ jobs:
           sep-tags: " "
           sep-annotations: " "
 
+      - name: Resolve the Mac Intel base digest and run release unit tests
+        if: matrix.distro == 'bluefin-dx' && matrix.variant == 'macintel'
+        id: mac_base
+        shell: bash
+        env:
+          BASE: ${{ matrix.base }}
+        run: |
+          python3 scripts/test-bluefin-macintel-release.py
+          bash scripts/test-bluefin-macintel-phase.sh
+          bash scripts/test-bluefin-gaming-state.sh
+          digest=$(skopeo inspect --retry-times 3 --no-tags --format '{{.Digest}}' "docker://$BASE")
+          [[ "$digest" =~ ^sha256:[0-9a-f]{64}$ ]]
+          echo "image=${BASE%:*}@$digest" >> "$GITHUB_OUTPUT"
+
+      - name: Build layered Bluefin Mac Intel image
+        if: matrix.distro == 'bluefin-dx' && matrix.variant == 'macintel'
+        uses: redhat-actions/buildah-build@719e3c40d8af9790c23eca13f7daa339f2867034 # v2
+        with:
+          containerfiles: ./Containerfile.bluefin-macintel
+          image: ${{ env.IMAGE_TAG }}
+          tags: ${{ steps.metadata.outputs.tags }}
+          labels: ${{ steps.metadata.outputs.labels }}
+          layers: true
+          squash: false
+          oci: false
+          extra-args: --no-cache --timestamp ${{ env.MAC_BUILD_EPOCH }}
+          build-args: |
+            BASE_IMAGE=${{ steps.mac_base.outputs.image }}
+            BUILD_EPOCH=${{ env.MAC_BUILD_EPOCH }}
+
+      - name: Validate and export the exact Mac Intel image as OCI Zstd
+        if: matrix.distro == 'bluefin-dx' && matrix.variant == 'macintel'
+        shell: bash
+        run: |
+          image="${IMAGE_TAG}:${DEFAULT_TAG}"
+          podman run --pull=never --rm --network=none --read-only --entrypoint /bin/bash "$image" -ec '
+            rpm -q proton-vpn-gnome-desktop
+            id=/etc/machine-id
+            seed=/var/lib/systemd/random-seed
+            [[ ! -L $id && ! -e $seed && ! -L $seed ]]
+            [[ ! -e $id || ( -f $id && ! -s $id ) ]] ||
+              cmp -s -- "$id" <(printf "uninitialized\n")
+            mapfile -t modules < <(find /usr/lib/modules -name wl.ko.xz -path "*/extra/wl/*")
+            [[ ${#modules[@]} -eq 1 ]]
+          '
+          export_dir="$RUNNER_TEMP/bluefin-macintel-oci"
+          mkdir -- "$export_dir"
+          podman push --format oci --compress --compression-format zstd --compression-level 3 "$image" "dir:$export_dir"
+          skopeo inspect --config "dir:$export_dir" > "$export_dir/config.json"
+          python3 scripts/bluefin-macintel-release.py validate "$export_dir"
+
       - name: Build Image
+        if: matrix.distro != 'bluefin-dx' || matrix.variant != 'macintel'
         id: build_image
         uses: redhat-actions/buildah-build@719e3c40d8af9790c23eca13f7daa339f2867034 # v2
         with:
@@ -169,7 +223,7 @@ jobs:
           oci: false
 
       - name: Validate Zstd OCI export (PR only)
-        if: github.event_name == 'pull_request'
+        if: github.event_name == 'pull_request' && (matrix.distro != 'bluefin-dx' || matrix.variant != 'macintel')
         shell: bash
         run: |
           export_dir=$(mktemp -d)
@@ -194,9 +248,32 @@ jobs:
           username: ${{ github.actor }}
           password: ${{ secrets.GITHUB_TOKEN }}
 
+      - name: Compare Mac Intel export to the signed latest by digest
+        id: mac_release
+        if: matrix.distro == 'bluefin-dx' && matrix.variant == 'macintel' && github.event_name != 'pull_request' && github.ref == format('refs/heads/{0}', github.event.repository.default_branch)
+        shell: bash
+        run: |
+          authfile="${DOCKER_CONFIG:-$HOME/.docker}/config.json"
+          image="${IMAGE_REGISTRY}/${IMAGE_TAG}"
+          baseline=$(mktemp -d)
+          trap 'rm -rf "$baseline"' EXIT
+          skopeo inspect --retry-times 3 --authfile "$authfile" --raw "docker://$image:latest" > "$baseline/manifest.json"
+          digest=$(skopeo manifest-digest "$baseline/manifest.json")
+          [[ "$digest" =~ ^sha256:[0-9a-f]{64}$ ]]
+          cosign verify --key cosign.pub "$image@$digest" >/dev/null
+          skopeo inspect --retry-times 3 --authfile "$authfile" --config "docker://$image@$digest" > "$baseline/config.json"
+          decision=$(python3 scripts/bluefin-macintel-release.py decide "$baseline" "$RUNNER_TEMP/bluefin-macintel-oci")
+          [[ "$decision" == skip || "$decision" == publish ]]
+          echo "decision=$decision" >> "$GITHUB_OUTPUT"
+          echo "prior_digest=$digest" >> "$GITHUB_OUTPUT"
+          printf 'Bluefin Mac Intel release decision: **%s** (signed baseline: %s)\n' "$decision" "$digest" >> "$GITHUB_STEP_SUMMARY"
+
       - name: Push staging image
         id: staging
-        if: github.event_name != 'pull_request' && github.ref == format('refs/heads/{0}', github.event.repository.default_branch)
+        env:
+          MAC_DECISION: ${{ steps.mac_release.outputs.decision }}
+          MAC_PRIOR_DIGEST: ${{ steps.mac_release.outputs.prior_digest }}
+        if: github.event_name != 'pull_request' && github.ref == format('refs/heads/{0}', github.event.repository.default_branch) && steps.mac_release.outputs.decision != 'skip'
         shell: bash
         run: |
           image="${IMAGE_REGISTRY}/${IMAGE_TAG}"
@@ -204,9 +281,21 @@ jobs:
           digest_file=$(mktemp)
           trap 'rm -f "$digest_file"' EXIT
           authfile="${DOCKER_CONFIG:-$HOME/.docker}/config.json"
-          podman push --format oci --compression-format zstd --compression-level 3 --authfile "$authfile" \
-            --digestfile "$digest_file" "${IMAGE_TAG}:${DEFAULT_TAG}" "docker://${image}:${staging_tag}"
-          digest=$(<"$digest_file")
+          if [[ "$IMAGE_TAG" == bluefin-dx-macintel ]]; then
+            [[ "$MAC_DECISION" == publish && "$MAC_PRIOR_DIGEST" =~ ^sha256:[0-9a-f]{64}$ ]]
+            current=$(skopeo inspect --retry-times 3 --authfile "$authfile" --no-tags --format '{{.Digest}}' "docker://$image:latest")
+            [[ "$current" == "$MAC_PRIOR_DIGEST" ]]
+            export_dir="$RUNNER_TEMP/bluefin-macintel-oci"
+            digest=$(skopeo manifest-digest "$export_dir/manifest.json")
+            skopeo copy --retry-times 3 --preserve-digests --dest-authfile "$authfile" \
+              "dir:$export_dir" "docker://$image:$staging_tag"
+            staged=$(skopeo inspect --retry-times 3 --authfile "$authfile" --no-tags --format '{{.Digest}}' "docker://$image:$staging_tag")
+            [[ "$staged" == "$digest" ]]
+          else
+            podman push --format oci --compression-format zstd --compression-level 3 --authfile "$authfile" \
+              --digestfile "$digest_file" "${IMAGE_TAG}:${DEFAULT_TAG}" "docker://${image}:${staging_tag}"
+            digest=$(<"$digest_file")
+          fi
           if [[ ! "$digest" =~ ^sha256:[0-9a-f]{64}$ ]]; then
             echo "::error::Image push did not return a valid SHA-256 digest"
             exit 1
@@ -219,7 +308,7 @@ jobs:
           echo "image_ref=$image_ref" >> "$GITHUB_OUTPUT"
 
       - name: Sign staging digest
-        if: github.event_name != 'pull_request' && github.ref == format('refs/heads/{0}', github.event.repository.default_branch)
+        if: github.event_name != 'pull_request' && github.ref == format('refs/heads/{0}', github.event.repository.default_branch) && steps.mac_release.outputs.decision != 'skip'
         shell: bash
         run: cosign sign -y --key env://COSIGN_PRIVATE_KEY "$IMAGE_REF"
         env:
@@ -228,23 +317,33 @@ jobs:
           COSIGN_PRIVATE_KEY: ${{ secrets.SIGNING_SECRET }}
 
       - name: Verify staging digest
-        if: github.event_name != 'pull_request' && github.ref == format('refs/heads/{0}', github.event.repository.default_branch)
+        if: github.event_name != 'pull_request' && github.ref == format('refs/heads/{0}', github.event.repository.default_branch) && steps.mac_release.outputs.decision != 'skip'
         shell: bash
         run: cosign verify --key cosign.pub "$IMAGE_REF"
         env:
           IMAGE_REF: ${{ steps.staging.outputs.image_ref }}
 
       - name: Promote verified digest
-        if: github.event_name != 'pull_request' && github.ref == format('refs/heads/{0}', github.event.repository.default_branch)
+        if: github.event_name != 'pull_request' && github.ref == format('refs/heads/{0}', github.event.repository.default_branch) && steps.mac_release.outputs.decision != 'skip'
         shell: bash
         env:
           IMAGE_REF: ${{ steps.staging.outputs.image_ref }}
           DATE_TAG: ${{ steps.nexttag.outputs.date_tag }}
+          MAC_PRIOR_DIGEST: ${{ steps.mac_release.outputs.prior_digest }}
         run: |
           image="${IMAGE_REGISTRY}/${IMAGE_TAG}"
           authfile="${DOCKER_CONFIG:-$HOME/.docker}/config.json"
           # Keep the signed manifest unchanged and advance latest only after the dated tag.
           for tag in "$DATE_TAG" "$DEFAULT_TAG"; do
+            if [[ "$IMAGE_TAG" == bluefin-dx-macintel && "$tag" == "$DEFAULT_TAG" ]]; then
+              current=$(skopeo inspect --retry-times 3 --authfile "$authfile" --no-tags --format '{{.Digest}}' "docker://$image:$DEFAULT_TAG")
+              [[ "$current" == "$MAC_PRIOR_DIGEST" ]]
+            fi
             skopeo copy --all --preserve-digests --authfile "$authfile" \
               "docker://${IMAGE_REF}" "docker://${image}:${tag}"
           done
+          if [[ "$IMAGE_TAG" == bluefin-dx-macintel ]]; then
+            actual=$(skopeo inspect --retry-times 3 --authfile "$authfile" --no-tags --format '{{.Digest}}' "docker://$image:$DEFAULT_TAG")
+            [[ "$actual" == "${IMAGE_REF##*@}" ]]
+            cosign verify --key cosign.pub "$image:$DEFAULT_TAG" >/dev/null
+          fi

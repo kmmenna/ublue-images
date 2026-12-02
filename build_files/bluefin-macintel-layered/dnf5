@@ -1,0 +1,12 @@
+#!/usr/bin/env bash
+# Give each install a fresh private cache without changing verification,
+# solver behavior or package selection. /var/cache itself is a RUN mount.
+set -euo pipefail
+case " $* " in
+    *" install "*) ;;
+    *) exec /usr/bin/dnf5 "$@" ;;
+esac
+cache=/var/cache/bluefin-pilot-dnf-transaction
+mkdir -- "$cache"
+trap 'rm -rf -- "$cache"' EXIT
+/usr/bin/dnf5 --setopt=keepcache=1 --setopt="cachedir=$cache" --setopt='*.countme=0' "$@"

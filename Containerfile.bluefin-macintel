@@ -1,0 +1,62 @@
+# Production CI build for bluefin-dx/macintel only.
+ARG BASE_IMAGE
+FROM scratch AS ctx
+COPY build_files /
+
+FROM ${BASE_IMAGE}
+ENV DISTRO=bluefin-dx VARIANT=macintel
+ARG BUILD_EPOCH
+
+# Match the production transaction order. Do not enable a remote build cache:
+# the package sources are intentionally floating.
+RUN --mount=type=bind,from=ctx,source=/,target=/ctx \
+    --mount=type=cache,dst=/var/cache \
+    --mount=type=cache,dst=/var/log \
+    --mount=type=tmpfs,dst=/tmp \
+    bash /ctx/bluefin-macintel-layered/phase.sh proton-vpn
+RUN --mount=type=bind,from=ctx,source=/,target=/ctx \
+    --mount=type=cache,dst=/var/cache \
+    --mount=type=cache,dst=/var/log \
+    --mount=type=tmpfs,dst=/tmp \
+    bash /ctx/bluefin-macintel-layered/phase.sh proton-mail
+RUN --mount=type=bind,from=ctx,source=/,target=/ctx \
+    --mount=type=cache,dst=/var/cache \
+    --mount=type=cache,dst=/var/log \
+    --mount=type=tmpfs,dst=/tmp \
+    bash /ctx/bluefin-macintel-layered/phase.sh proton-pass
+RUN --mount=type=bind,from=ctx,source=/,target=/ctx \
+    --mount=type=cache,dst=/var/cache \
+    --mount=type=cache,dst=/var/log \
+    --mount=type=tmpfs,dst=/tmp \
+    bash /ctx/bluefin-macintel-layered/phase.sh cursor
+RUN --mount=type=bind,from=ctx,source=/,target=/ctx \
+    --mount=type=cache,dst=/var/cache \
+    --mount=type=cache,dst=/var/log \
+    --mount=type=tmpfs,dst=/tmp \
+    bash /ctx/bluefin-macintel-layered/phase.sh chatgpt
+RUN --mount=type=bind,from=ctx,source=/,target=/ctx \
+    --mount=type=cache,dst=/var/cache \
+    --mount=type=cache,dst=/var/log \
+    --mount=type=tmpfs,dst=/tmp \
+    bash /ctx/bluefin-macintel-layered/phase.sh openlogi
+
+RUN --mount=type=bind,from=ctx,source=/,target=/ctx \
+    --mount=type=cache,dst=/var/cache \
+    --mount=type=cache,dst=/var/log \
+    --mount=type=tmpfs,dst=/tmp \
+    bash /ctx/bluefin-macintel-layered/phase.sh gaming
+RUN --mount=type=bind,from=ctx,source=/,target=/ctx \
+    --mount=type=cache,dst=/var/cache \
+    --mount=type=cache,dst=/var/log \
+    --mount=type=tmpfs,dst=/tmp \
+    bash /ctx/bluefin-macintel-layered/phase.sh common
+RUN --mount=type=bind,from=ctx,source=/,target=/ctx \
+    --mount=type=cache,dst=/var/cache \
+    --mount=type=cache,dst=/var/log \
+    --mount=type=tmpfs,dst=/tmp \
+    bash /ctx/bluefin-macintel-layered/phase.sh variant
+
+RUN --mount=type=bind,from=ctx,source=/,target=/ctx \
+    (update-desktop-database /usr/share/applications >/dev/null 2>&1 || true) && \
+    (update-mime-database /usr/share/mime >/dev/null 2>&1 || true)
+RUN bootc container lint

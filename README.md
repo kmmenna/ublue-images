@@ -147,6 +147,35 @@ Release manifests use OCI and Zstandard (Zstd) level 3 for image layers. The wor
 
 Containers are published under `ghcr.io/${{ github.repository_owner }}/<package>`; the next date tag is determined from the **user’s** GHCR packages (see `scripts/get-next-tag-number.sh`).
 
+### Bluefin Mac Intel layered release
+
+Only the `bluefin-dx/macintel` CI matrix entry uses
+`Containerfile.bluefin-macintel`. It builds the normal package set, with
+one layer per global application phase, then gaming, distro common and the
+Intel Mac variant. The completed image must have a generic machine ID
+(empty, absent, or `uninitialized`), no systemd random seed and one
+Broadcom `wl` module. The Broadcom build runs as the unprivileged akmods
+user with a fixed workspace, build host and build time; product image
+signing remains unchanged. The fixed build epoch is independent of the
+release timestamp recorded in OCI labels.
+
+Production CI compares the exact local OCI Zstd export with the current
+`latest`, by verified digest. It skips publication only when ordered
+DiffIDs, compressed layer descriptors, normalized configuration and
+distribution metadata match. Only the daily created/version fields and
+matching-format Buildah local parent comments are ignored; actual source
+and runtime metadata remain material. A missing or unverifiable baseline
+stops this variant's publication. If different, CI stages and signs the
+export and promotes it only if `latest` still points to the compared digest.
+Pull requests do not publish. All other matrix entries retain the normal
+build and publication path.
+
+Pilot evidence: [PR #44](https://github.com/kmmenna/ublue-images/pull/44)
+and the [measured controls](https://github.com/kmmenna/ublue-images/actions/runs/46744528726).
+The [signed reference build](https://github.com/kmmenna/ublue-images/actions/runs/46753559725)
+was confirmed on an Intel Mac after update and reboot, with Wi-Fi working.
+Rollback was not needed. The Proton VPN removal was a pilot control only.
+
 ## Verifying image signatures
 
 If images are signed with Cosign, you can verify them using the public key in the repo:
