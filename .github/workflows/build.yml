@@ -114,18 +114,29 @@ jobs:
           echo "date=$(date -u +%Y\-%m\-%d\T%H\:%M\:%S\Z)" >> $GITHUB_OUTPUT
           echo "date_ymd=$(date -u +%Y%m%d)" >> $GITHUB_OUTPUT
 
+      - name: Test release tagging
+        run: bash scripts/test-release-tags.sh
+
+      - name: Login to GHCR
+        uses: docker/login-action@5e57cd118135c172c3672efd75eb46360885c0ef # v3.6.0
+        if: github.event_name != 'pull_request' && github.ref == format('refs/heads/{0}', github.event.repository.default_branch)
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
       - name: Get next tag number
         id: nexttag
         env:
-          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          DATE_YMD: ${{ steps.date.outputs.date_ymd }}
+          PRODUCTION: ${{ github.event_name != 'pull_request' && github.ref == format('refs/heads/{0}', github.event.repository.default_branch) }}
         run: |
-          chmod +x scripts/get-next-tag-number.sh
-          if [[ "${{ github.event_name }}" == "pull_request" ]] || [[ "${{ github.ref }}" != "refs/heads/${{ github.event.repository.default_branch }}" ]]; then
-            echo "date_tag=${{ steps.date.outputs.date_ymd }}.1" >> $GITHUB_OUTPUT
-          else
-            NEXT=$(./scripts/get-next-tag-number.sh "${{ env.IMAGE_TAG }}" "${{ steps.date.outputs.date_ymd }}")
-            echo "date_tag=${{ steps.date.outputs.date_ymd }}.${NEXT}" >> $GITHUB_OUTPUT
+          next=1
+          if [[ "$PRODUCTION" == true ]]; then
+            authfile="${DOCKER_CONFIG:-$HOME/.docker}/config.json"
+            next=$(bash scripts/get-next-tag-number.sh "$IMAGE_REGISTRY/$IMAGE_TAG" "$DATE_YMD" "$authfile")
           fi
+          echo "date_tag=$DATE_YMD.$next" >> "$GITHUB_OUTPUT"
 
       - name: Image Metadata
         uses: docker/metadata-action@dc802804100637a589fabce1cb79ff13a1411302 # v6.2.0
@@ -240,14 +251,6 @@ jobs:
         with:
           cosign-release: 'v2.6.1'
 
-      - name: Login to GHCR
-        uses: docker/login-action@5e57cd118135c172c3672efd75eb46360885c0ef # v3.6.0
-        if: github.event_name != 'pull_request' && github.ref == format('refs/heads/{0}', github.event.repository.default_branch)
-        with:
-          registry: ghcr.io
-          username: ${{ github.actor }}
-          password: ${{ secrets.GITHUB_TOKEN }}
-
       - name: Compare Mac Intel export to the signed latest by digest
         id: mac_release
         if: matrix.distro == 'bluefin-dx' && matrix.variant == 'macintel' && github.event_name != 'pull_request' && github.ref == format('refs/heads/{0}', github.event.repository.default_branch)
@@ -333,8 +336,14 @@ jobs:
         run: |
           image="${IMAGE_REGISTRY}/${IMAGE_TAG}"
           authfile="${DOCKER_CONFIG:-$HOME/.docker}/config.json"
+          # Workflow concurrency serializes producers on the default branch.
+          # Recheck the dated ref against the registry immediately before promotion.
+          dated=$(bash scripts/check-release-tag.sh "$image" "$DATE_TAG" "${IMAGE_REF##*@}" "$authfile")
           # Keep the signed manifest unchanged and advance latest only after the dated tag.
           for tag in "$DATE_TAG" "$DEFAULT_TAG"; do
+            if [[ "$tag" == "$DATE_TAG" && "$dated" == same ]]; then
+              continue
+            fi
             if [[ "$IMAGE_TAG" == bluefin-dx-macintel && "$tag" == "$DEFAULT_TAG" ]]; then
               current=$(skopeo inspect --retry-times 3 --authfile "$authfile" --no-tags --format '{{.Digest}}' "docker://$image:$DEFAULT_TAG")
               [[ "$current" == "$MAC_PRIOR_DIGEST" ]]

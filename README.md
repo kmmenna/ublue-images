@@ -145,7 +145,7 @@ Edit these scripts to add packages, repos, or other changes. The CI matrix only 
 
 Release manifests use OCI and Zstandard (Zstd) level 3 for image layers. The workflow checks the staged manifest before signing and promotes only the verified digest. Pull requests check compression with a local export and do not publish images.
 
-Containers are published under `ghcr.io/${{ github.repository_owner }}/<package>`; the next date tag is determined from the **user’s** GHCR packages (see `scripts/get-next-tag-number.sh`).
+Containers are published under `ghcr.io/${{ github.repository_owner }}/<package>`; each image has its own `YYYYMMDD.N` sequence in UTC. The workflow lists the image's GHCR tags and uses the highest suffix for the day plus one, or `.1` if the list contains none for that date. An unreadable registry tag list stops the build; register a new package before enabling automated publication. Before advancing `latest`, the workflow refuses to replace a dated tag if it already points to a different digest. This check is not an atomic registry lock: avoid writing release tags outside this workflow.
 
 ### Bluefin Mac Intel layered release
 
