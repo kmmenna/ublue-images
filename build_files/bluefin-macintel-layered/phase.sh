@@ -35,3 +35,10 @@ db=/usr/lib/sysimage/libdnf5/transaction_history.sqlite
 if [[ -e "$db-wal" || -e "$db-shm" ]]; then
     python3 /ctx/bluefin-macintel-layered/dnf-checkpoint.py "$db"
 fi
+
+# RPM uses a separate SQLite database. Empty residual WAL/SHM at a RUN
+# boundary are not package content, but can churn the whole OCI layer.
+rpmdb=/usr/share/rpm/rpmdb.sqlite
+if [[ -e "$rpmdb-wal" || -L "$rpmdb-wal" || -e "$rpmdb-shm" || -L "$rpmdb-shm" ]]; then
+    python3 /ctx/bluefin-macintel-layered/rpmdb-checkpoint.py "$rpmdb"
+fi

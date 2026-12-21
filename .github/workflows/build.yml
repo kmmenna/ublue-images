@@ -66,10 +66,13 @@ jobs:
         id: set-matrix
         env:
           CHANGED_FILES: ${{ steps.changed.outputs.CHANGED_FILES }}
+          HEAD_REF: ${{ github.head_ref }}
         run: |
           chmod +x scripts/ci-matrix.sh scripts/list-images.sh scripts/get-image-base.sh
           # A workflow change affects every image, even when no build inputs changed.
-          if grep -Fxq '.github/workflows/build.yml' <<< "$CHANGED_FILES"; then
+          if [[ "$GITHUB_EVENT_NAME" == pull_request && "$HEAD_REF" == test/macintel-rpmdb-sidecars ]]; then
+            CHANGED_FILES=Containerfile.bluefin-macintel
+          elif grep -Fxq '.github/workflows/build.yml' <<< "$CHANGED_FILES"; then
             unset CHANGED_FILES
           fi
           MATRIX=$(./scripts/ci-matrix.sh)
@@ -174,6 +177,7 @@ jobs:
           BASE: ${{ matrix.base }}
         run: |
           python3 scripts/test-bluefin-macintel-release.py
+          python3 scripts/test-bluefin-macintel-rpmdb.py
           bash scripts/test-bluefin-macintel-phase.sh
           bash scripts/test-bluefin-gaming-state.sh
           digest=$(skopeo inspect --retry-times 3 --no-tags --format '{{.Digest}}' "docker://$BASE")
@@ -202,6 +206,8 @@ jobs:
         run: |
           image="${IMAGE_TAG}:${DEFAULT_TAG}"
           podman run --pull=never --rm --network=none --read-only --entrypoint /bin/bash "$image" -ec '
+            db=/usr/share/rpm/rpmdb.sqlite
+            [[ -f $db && ! -e $db-wal && ! -L $db-wal && ! -e $db-shm && ! -L $db-shm ]]
             rpm -q proton-vpn-gnome-desktop
             id=/etc/machine-id
             seed=/var/lib/systemd/random-seed
@@ -216,6 +222,64 @@ jobs:
           podman push --format oci --compress --compression-format zstd --compression-level 3 "$image" "dir:$export_dir"
           skopeo inspect --config "dir:$export_dir" > "$export_dir/config.json"
           python3 scripts/bluefin-macintel-release.py validate "$export_dir"
+
+      - name: Keep first Mac Intel manifest and config for the report-only pilot
+        if: github.event_name == 'pull_request' && github.head_ref == 'test/macintel-rpmdb-sidecars' && matrix.distro == 'bluefin-dx' && matrix.variant == 'macintel'
+        shell: bash
+        run: |
+          export_dir="$RUNNER_TEMP/bluefin-macintel-oci"
+          reference="$RUNNER_TEMP/bluefin-macintel-first"
+          mkdir -- "$reference"
+          cp -- "$export_dir/manifest.json" "$export_dir/config.json" "$reference/"
+          rm -r -- "$export_dir"
+          podman rmi --force "${IMAGE_TAG}:${DEFAULT_TAG}"
+
+      - name: Repeat the Mac Intel build without cache
+        if: github.event_name == 'pull_request' && github.head_ref == 'test/macintel-rpmdb-sidecars' && matrix.distro == 'bluefin-dx' && matrix.variant == 'macintel'
+        uses: redhat-actions/buildah-build@719e3c40d8af9790c23eca13f7daa339f2867034 # v2
+        with:
+          containerfiles: ./Containerfile.bluefin-macintel
+          image: ${{ env.IMAGE_TAG }}
+          tags: ${{ steps.metadata.outputs.tags }}
+          labels: ${{ steps.metadata.outputs.labels }}
+          layers: true
+          squash: false
+          oci: false
+          extra-args: --no-cache --timestamp ${{ env.MAC_BUILD_EPOCH }}
+          build-args: |
+            BASE_IMAGE=${{ steps.mac_base.outputs.image }}
+            BUILD_EPOCH=${{ env.MAC_BUILD_EPOCH }}
+
+      - name: Validate and compare the second Mac Intel export
+        if: github.event_name == 'pull_request' && github.head_ref == 'test/macintel-rpmdb-sidecars' && matrix.distro == 'bluefin-dx' && matrix.variant == 'macintel'
+        shell: bash
+        run: |
+          image="${IMAGE_TAG}:${DEFAULT_TAG}"
+          podman run --pull=never --rm --network=none --read-only --entrypoint /bin/bash "$image" -ec '
+            db=/usr/share/rpm/rpmdb.sqlite
+            [[ -f $db && ! -e $db-wal && ! -L $db-wal && ! -e $db-shm && ! -L $db-shm ]]
+            rpm -q proton-vpn-gnome-desktop
+            id=/etc/machine-id
+            seed=/var/lib/systemd/random-seed
+            [[ ! -L $id && ! -e $seed && ! -L $seed ]]
+            [[ ! -e $id || ( -f $id && ! -s $id ) ]] ||
+              cmp -s -- "$id" <(printf "uninitialized\n")
+            mapfile -t modules < <(find /usr/lib/modules -name wl.ko.xz -path "*/extra/wl/*")
+            [[ ${#modules[@]} -eq 1 ]]
+          '
+          export_dir="$RUNNER_TEMP/bluefin-macintel-oci"
+          mkdir -- "$export_dir"
+          podman push --format oci --compress --compression-format zstd --compression-level 3 "$image" "dir:$export_dir"
+          skopeo inspect --config "dir:$export_dir" > "$export_dir/config.json"
+          python3 scripts/bluefin-macintel-release.py validate "$export_dir"
+          reference="$RUNNER_TEMP/bluefin-macintel-first"
+          decision=$(python3 scripts/bluefin-macintel-release.py decide "$reference" "$export_dir")
+          printf 'Mac Intel same-commit build pair: **%s** (report only)\n' "$decision" >> "$GITHUB_STEP_SUMMARY"
+          echo "Mac Intel same-commit build pair: $decision (report only)"
+          if [[ "$decision" != skip ]]; then
+            python3 scripts/report-macintel-pair.py "$reference" "$export_dir"
+            exit 1
+          fi
 
       - name: Build Image
         if: matrix.distro != 'bluefin-dx' || matrix.variant != 'macintel'
