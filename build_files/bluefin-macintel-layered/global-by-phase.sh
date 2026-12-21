@@ -46,30 +46,11 @@ dnf5 install -y /tmp/ProtonPass.rpm
 rm -f /tmp/ProtonPass.rpm
 }
 
-install_cursor() {
-# Cursor IDE - install RPM (avoid Flatpak issues)
-CURSOR_ARCH="$(uname -m)"
-case "${CURSOR_ARCH}" in
-  x86_64) CURSOR_ARCH="x64" ;;
-  aarch64) CURSOR_ARCH="arm64" ;;
-  *)
-    echo "Unsupported architecture for Cursor RPM: $(uname -m)" >&2
-    exit 1
-    ;;
-esac
-wget -q "https://api2.cursor.sh/updates/download/golden/linux-${CURSOR_ARCH}-rpm/cursor/latest" -O /tmp/cursor.rpm
-DNF_NOSCRIPTS_CONF_CURSOR="$(mktemp)"
-printf '[main]\ntsflags=noscripts\n' > "${DNF_NOSCRIPTS_CONF_CURSOR}"
-dnf5 -c "${DNF_NOSCRIPTS_CONF_CURSOR}" install -y /tmp/cursor.rpm
-rm -f "${DNF_NOSCRIPTS_CONF_CURSOR}"
-rm -f /tmp/cursor.rpm
-}
-
 install_chatgpt() {
 # ChatGPT Desktop / Codex App - install official RPM
 # Install with tsflags=noscripts: %post runs refresh_dnf5_keys (python/libdnf5)
 # and apparmor_parser without || true — can fail in container builds.
-# Unlike Cursor, OpenAI ships chatgpt.repo + GPG keys in the payload; disable
+# OpenAI ships chatgpt.repo + GPG keys in the payload; disable
 # the repo so updates come from image rebuilds, not rpm-ostree/dnf layering.
 CHATGPT_ARCH="$(uname -m)"
 case "${CHATGPT_ARCH}" in
@@ -144,14 +125,12 @@ case "${1:-all}" in
     install_proton_vpn
     install_proton_mail
     install_proton_pass
-    install_cursor
     install_chatgpt
     install_openlogi
     ;;
   proton-vpn) install_proton_vpn ;;
   proton-mail) install_proton_mail ;;
   proton-pass) install_proton_pass ;;
-  cursor) install_cursor ;;
   chatgpt) install_chatgpt ;;
   openlogi) install_openlogi ;;
   *) echo "Unknown global build phase: $1" >&2; exit 2 ;;

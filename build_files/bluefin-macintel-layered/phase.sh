@@ -13,11 +13,11 @@ if [[ $BUILD_PHASE == proton-vpn ]]; then
     printf 'systemd-state after initial normalization: %s\n' "$(systemd_state_summary /)"
 fi
 case "$BUILD_PHASE" in
-    proton-vpn|proton-mail|proton-pass|cursor|chatgpt|openlogi)
-        # Change only the four DNF temp-config paths in the pilot's copy of
+    proton-vpn|proton-mail|proton-pass|chatgpt|openlogi)
+        # Change only the three DNF temp-config paths in the pilot's copy of
         # global.sh. /tmp is private to the RUN and the transaction is serial.
         sed -E 's@^(DNF_NOSCRIPTS_CONF[A-Z_]*=).*mktemp.*$@\1/tmp/bluefin-pilot-dnf.conf@' /ctx/bluefin-macintel-layered/global-by-phase.sh > /tmp/pilot-global.sh
-        test "$(grep -c '=/tmp/bluefin-pilot-dnf.conf$' /tmp/pilot-global.sh)" -eq 4
+        test "$(grep -c '=/tmp/bluefin-pilot-dnf.conf$' /tmp/pilot-global.sh)" -eq 3
         bash /tmp/pilot-global.sh "$BUILD_PHASE"
         ;;
     gaming)
